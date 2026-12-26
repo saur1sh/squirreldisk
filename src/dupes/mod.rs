@@ -53,8 +53,6 @@ pub fn in_library(path: &str) -> bool {
 pub enum PlaceKind {
     Folder,
     Disk,
-    Server,
-    Cloud,
 }
 
 /// A place added to the comparison.
@@ -77,6 +75,7 @@ pub struct Copy {
     pub modified: (u16, u8, u8),
     /// Last modified, in seconds since the epoch (0: unknown).
     pub mtime: i64,
+    pub identity:(u64,u64),
     /// Chosen for removal.
     pub marked: bool,
     /// Matches an "always keep" rule.
@@ -90,7 +89,7 @@ pub struct Copy {
 impl Copy {
     pub fn new(path: String, place: usize, modified: (u16, u8, u8)) -> Copy {
         let locked = in_library(&path);
-        Copy { path, place, modified, mtime: 0, marked: false, protected: false, locked, shares: false }
+        Copy { path, place, modified, identity:(0,0), mtime: 0, marked: false, protected: false, locked, shares: false }
     }
     pub fn name(&self) -> &str {
         self.path.rsplit_once(['/', '\\']).map(|(_, n)| n).unwrap_or(&self.path)
@@ -290,7 +289,7 @@ pub mod mock {
         vec![
             Place { kind: PlaceKind::Folder, label: "Pictures".into(), path: "~/Pictures".into(), spec: None },
             Place { kind: PlaceKind::Disk, label: "T7 Shield".into(), path: "/Volumes/T7 Shield".into(), spec: None },
-            Place { kind: PlaceKind::Server, label: "nas.local".into(), path: "nas.local:/volume1".into(), spec: None },
+            Place { kind: PlaceKind::Disk, label: "Archive".into(), path: "/Volumes/Archive".into(), spec: None },
         ]
     }
 
@@ -298,7 +297,7 @@ pub mod mock {
         vec![
             Rule { pattern: "~/Pictures/Photos Library.photoslibrary/**".into(), on: true },
             Rule { pattern: "**/Archive/**".into(), on: true },
-            Rule { pattern: "nas.local:/volume1/backup".into(), on: false },
+            Rule { pattern: "/Volumes/Archive/backup".into(), on: false },
         ]
     }
 
@@ -312,8 +311,8 @@ pub mod mock {
         (1, "/Volumes/T7 Shield/Progetti/Brand Shoot/footage"),
         (1, "/Volumes/T7 Shield/Progetti/Brand Shoot copy/footage"),
         (1, "/Volumes/T7 Shield/Import SD/DCIM/100MSDCF"),
-        (2, "nas.local:/volume1/photos/2024/06"),
-        (2, "nas.local:/volume1/backup/macbook/Pictures"),
+        (2, "/Volumes/Archive/photos/2024/06"),
+        (2, "/Volumes/Archive/backup/macbook/Pictures"),
     ];
 
     struct Kind {

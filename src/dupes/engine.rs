@@ -1,32 +1,8 @@
-//! The duplicate finder.
-//!
-//! Every place is listed at the same time (folders and disks here, servers
-//! through the agent, cloud storage through rclone) and files stream into
-//! buckets by size: only files sharing a size can be identical, so most are
-//! never read. As soon as a bucket holds two files they get a quick
-//! fingerprint (first and last 64 KiB), and files whose quick fingerprints
-//! match get a sampled one (spots spread over the whole file, at most about
-//! 2 MiB read; small files are read whole), or, in exact mode, a full one
-//! over every byte. Files with the same fingerprint are duplicates,
-//! published while the rest is still being compared. Names play no part:
-//! copies are often renamed, and different photos often share a name.
-//!
-//! Cloud storage reports MD5 or SHA-1 for free: when a bucket holds cloud
-//! files, the other files in it get that fingerprint instead, so a photo on
-//! this Mac can be matched with its copy on Google Drive without
-//! downloading it.
-//!
-//! Reads are scheduled per disk (and per server or cloud), biggest possible
-//! savings first, so the large videos show up early. Fingerprints of local
-//! files are remembered between runs, keyed by inode, size and time, which
-//! makes comparing again nearly instant.
-
+//! In-memory comparison. Bucket by size and fingerprint, with a work queue per local disk.
 use super::hash::{self, Kind, PART};
 use super::walk::{self, Counters, Found};
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -36,8 +12,6 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Spec {
     Local(PathBuf),
-    Ssh { host: String, path: String },
-    Rclone(String),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +24,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { min_size: 64 * 1024, exact: false }
+        Options { min_size: 64 * 1024, exact: true }
     }
 }
 
@@ -59,7 +33,7 @@ pub struct FoundFile {
     pub place: usize,
     pub path: String,
     pub mtime: i64,
-    /// An APFS clone of another copy: removing it frees no space.
+    pub identity:(u64,u64),
     pub shares_data: bool,
 }
 
@@ -203,7 +177,7 @@ struct Results {
 }
 
 // ---------------------------------------------------------------------------
-// work queues: one per disk, server or cloud account
+// work queues: one per disk
 
 struct Job {
     prio: u64,
@@ -266,8 +240,6 @@ impl Queue {
 #[derive(Clone, PartialEq)]
 enum ExecKind {
     Local(u64),
-    Ssh(String),
-    Rclone(String),
 }
 
 struct Exec {
@@ -275,11 +247,9 @@ struct Exec {
     queue: Arc<Queue>,
 }
 
-/// MD5 and SHA-1 that cloud storage reported for a file.
-type CloudHashes = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 enum Msg {
-    Found { place: usize, f: Found, cloud: Option<CloudHashes> },
+    Found { place: usize, f: Found },
     WalkDone { place: usize, error: Option<String> },
     Hashed { idx: usize, kind: Kind, result: Result<Vec<u8>, String> },
 }
@@ -296,8 +266,7 @@ struct Entry {
     dev: u64,
     ino: u64,
     clone: Option<u64>,
-    cloud: bool,
-    hashes: [Option<Vec<u8>>; 5],
+    hashes: [Option<Vec<u8>>; 3],
     pending: u8,
     failed: u8,
 }
@@ -306,9 +275,7 @@ fn slot(k: Kind) -> usize {
     match k {
         Kind::Partial => 0,
         Kind::Full => 1,
-        Kind::Md5 => 2,
-        Kind::Sha1 => 3,
-        Kind::Sample => 4,
+Kind::Sample=>2,
     }
 }
 
@@ -323,9 +290,6 @@ impl Entry {
     fn hash(&self, k: Kind) -> Option<&Vec<u8>> {
         self.hashes[slot(k)].as_ref()
     }
-    fn local(&self) -> bool {
-        !self.cloud
-    }
 }
 
 struct State {
@@ -338,21 +302,18 @@ struct State {
     seen_paths: HashSet<(usize, String)>,
     outstanding: usize,
     seq: u64,
-    cache: Cache,
     /// Fingerprint that confirms big files: sampled, or full in exact mode.
     confirm: Kind,
 }
 
 fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
     let (tx, rx) = channel::<Msg>();
-    // executors, shared by places on the same disk / host / account
+    // executors, shared by places on the same disk
     let mut execs: Vec<Exec> = Vec::new();
     let mut place_exec = Vec::new();
     for spec in &specs {
         let kind = match spec {
-            Spec::Local(p) => ExecKind::Local(crate::scan::platform::device_of(p).unwrap_or(0)),
-            Spec::Ssh { host, .. } => ExecKind::Ssh(host.clone()),
-            Spec::Rclone(r) => ExecKind::Rclone(r.split(':').next().unwrap_or(r).to_string()),
+            Spec::Local(p) => ExecKind::Local(if crate::storage::folder(p){crate::scan::platform::device_of(p).unwrap_or(0)}else{0}),
         };
         let e = match execs.iter().position(|e| e.kind == kind) {
             Some(e) => e,
@@ -370,12 +331,10 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
             // spinning or on USB, are kinder to fewer readers
             ExecKind::Local(d) if Some(*d) == boot => 4,
             ExecKind::Local(_) => 2,
-            ExecKind::Ssh(_) => 1,
-            ExecKind::Rclone(_) => 3,
         };
         for _ in 0..threads {
-            let (q, tx, inner, kind) = (e.queue.clone(), tx.clone(), inner.clone(), e.kind.clone());
-            std::thread::spawn(move || hash_worker(q, tx, inner, kind));
+            let (q, tx, inner) = (e.queue.clone(), tx.clone(), inner.clone());
+            std::thread::spawn(move || hash_worker(q, tx, inner));
         }
     }
     for (k, spec) in specs.iter().enumerate() {
@@ -396,7 +355,6 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
         seen_paths: HashSet::new(),
         outstanding: 0,
         seq: 0,
-        cache: Cache::load(),
         confirm: if opts.exact { Kind::Full } else { Kind::Sample },
     };
     let mut walkers = specs.len();
@@ -414,8 +372,8 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
         // handle everything waiting, then update the touched buckets once
         for m in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok()).take(20_000)) {
             match m {
-                Msg::Found { place, f, cloud } => {
-                    if let Some(size) = st.add(place, place_exec[place], f, cloud) {
+                Msg::Found { place, f } => {
+                    if let Some(size) = st.add(place, place_exec[place], f) {
                         dirty.insert(size);
                     }
                 }
@@ -431,9 +389,6 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
                     e.pending &= !bit(kind);
                     match result {
                         Ok(h) => {
-                            if e.local() && e.ino != 0 {
-                                st.cache.put(e.dev, e.ino, e.size, e.mtime, kind, &h);
-                            }
                             e.hashes[slot(kind)] = Some(h);
                         }
                         Err(_) => {
@@ -480,9 +435,6 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
     for e in &st.execs {
         e.queue.close();
     }
-    if !inner.cancel.load(Ordering::Relaxed) {
-        st.cache.save();
-    }
     inner.walking.store(false, Ordering::Relaxed);
     *inner.finished.lock().unwrap() = Some(inner.started.elapsed());
     inner.done.store(true, Ordering::Relaxed);
@@ -490,12 +442,9 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
 
 impl State {
     /// Takes in a listed file; returns its bucket when it is new.
-    fn add(&mut self, place: usize, exec: usize, f: Found, cloud: Option<CloudHashes>) -> Option<u64> {
+    fn add(&mut self, place: usize, exec: usize, f: Found) -> Option<u64> {
         // the same file reached twice (overlapping places, hard links)
-        let machine = match self.execs[exec].kind {
-            ExecKind::Local(_) => usize::MAX,
-            _ => exec,
-        };
+let machine=usize::MAX;
         if f.ino != 0 {
             if !self.seen.insert((machine, f.dev, f.ino)) {
                 return None;
@@ -503,8 +452,6 @@ impl State {
         } else if !self.seen_paths.insert((machine, path_key(&f.path, cfg!(windows) && machine == usize::MAX))) {
             return None;
         }
-        let is_cloud = cloud.is_some();
-        let (md5, sha1) = cloud.unwrap_or((None, None));
         let idx = self.entries.len();
         self.entries.push(Entry {
             place,
@@ -515,8 +462,7 @@ impl State {
             dev: f.dev,
             ino: f.ino,
             clone: f.clone,
-            cloud: is_cloud,
-            hashes: [None, None, md5, sha1, None],
+hashes:[None,None,None],
             pending: 0,
             failed: 0,
         });
@@ -534,17 +480,6 @@ impl State {
             return;
         }
         let prio = size.saturating_mul(members.len() as u64 - 1);
-        let clouds: Vec<usize> = members.iter().copied().filter(|i| self.entries[*i].cloud).collect();
-        if !clouds.is_empty() {
-            // compare in the fingerprint the cloud gives
-            let md5 = clouds.iter().filter(|i| self.entries[**i].has(Kind::Md5)).count();
-            let sha1 = clouds.iter().filter(|i| self.entries[**i].has(Kind::Sha1)).count();
-            let kind = if md5 >= sha1 { Kind::Md5 } else { Kind::Sha1 };
-            for &m in &members {
-                self.need(m, kind, prio);
-            }
-            return;
-        }
         // small files are read whole at once
         if size <= 2 * PART {
             for &m in &members {
@@ -572,16 +507,6 @@ impl State {
         if e.has(kind) || e.pending & bit(kind) != 0 || e.failed & bit(kind) != 0 {
             return;
         }
-        if e.local() && e.ino != 0 {
-            if let Some(h) = self.cache.get(e.dev, e.ino, e.size, e.mtime, kind) {
-                // read in `schedule` before it compares quick fingerprints
-                e.hashes[slot(kind)] = Some(h);
-                return;
-            }
-        }
-        if e.cloud && matches!(kind, Kind::Partial | Kind::Sample | Kind::Full) {
-            return;
-        }
         e.pending |= bit(kind);
         self.inner.to_read.fetch_add(hash::cost(kind, e.size), Ordering::Relaxed);
         self.seq += 1;
@@ -595,56 +520,21 @@ impl State {
         if members.len() < 2 {
             return Vec::new();
         }
-        let mut parent: Vec<usize> = (0..members.len()).collect();
-        fn find(p: &mut [usize], x: usize) -> usize {
-            let mut r = x;
-            while p[r] != r {
-                r = p[r];
+        let mut comps=BTreeMap::new();
+        for m in members {
+            let e=&self.entries[m];
+            if let Some(h)=e.hash(Kind::Full).or_else(||e.hash(Kind::Sample)) {
+                comps.entry(h).or_insert_with(Vec::new).push(m);
             }
-            let mut x = x;
-            while p[x] != r {
-                let next = p[x];
-                p[x] = r;
-                x = next;
-            }
-            r
-        }
-        for kind in [Kind::Full, Kind::Sample, Kind::Md5, Kind::Sha1] {
-            let mut first: HashMap<&Vec<u8>, usize> = HashMap::new();
-            for (k, &m) in members.iter().enumerate() {
-                if let Some(h) = self.entries[m].hash(kind) {
-                    match first.get(h) {
-                        Some(&j) => {
-                            let (a, b) = (find(&mut parent, j), find(&mut parent, k));
-                            parent[a] = b;
-                        }
-                        None => {
-                            first.insert(h, k);
-                        }
-                    }
-                }
-            }
-        }
-        let mut comps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (k, &m) in members.iter().enumerate() {
-            let r = find(&mut parent, k);
-            comps.entry(r).or_default().push(m);
         }
         let mut out = Vec::new();
-        for (_, mut v) in comps {
+        for (fingerprint,mut v) in comps {
             if v.len() < 2 {
                 continue;
             }
             v.sort_by(|a, b| self.entries[*a].path.cmp(&self.entries[*b].path));
             let min = *v.iter().min().unwrap();
-            let digest = v
-                .iter()
-                .find_map(|m| self.entries[*m].hash(Kind::Full))
-                .or_else(|| v.iter().find_map(|m| self.entries[*m].hash(Kind::Sample)))
-                .or_else(|| v.iter().find_map(|m| self.entries[*m].hash(Kind::Md5)))
-                .or_else(|| v.iter().find_map(|m| self.entries[*m].hash(Kind::Sha1)))
-                .map(|h| hash::to_hex(h))
-                .unwrap_or_default();
+let digest=hash::to_hex(fingerprint);
             // APFS clones of each other share their data
             let mut clones: HashMap<(u64, u64), usize> = HashMap::new();
             for m in &v {
@@ -658,7 +548,7 @@ impl State {
                 .map(|m| {
                     let e = &self.entries[*m];
                     let shares = e.clone.is_some_and(|c| clones.get(&(e.dev, c)).copied().unwrap_or(0) > 1);
-                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, shares_data: shares }
+                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, identity:(e.dev,e.ino), shares_data: shares }
                 })
                 .collect();
             out.push(FoundGroup { key: (size.rotate_left(17)) ^ (min as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15), size, digest, files });
@@ -674,90 +564,15 @@ fn list_place(place: usize, spec: &Spec, min_size: u64, inner: &Arc<Inner>, tx: 
     let counters = &inner.counters[place];
     match spec {
         Spec::Local(root) => {
-            // one spelling per folder (Windows also accepts `/`), so the same
-            // file reached through two places is recognised as one
-            let root = &PathBuf::from(if cfg!(windows) { root.to_string_lossy().replace('/', "\\") } else { root.to_string_lossy().into_owned() });
-            if !root.is_dir() {
-                return Err(format!("{} is not available", root.display()));
-            }
+if !crate::storage::folder(root){return Err(crate::storage::SKIP.into());}
             let tx = Mutex::new(tx.clone());
             let emit = |f: Found| {
-                let _ = tx.lock().unwrap().send(Msg::Found { place, f, cloud: None });
+                let _ = tx.lock().unwrap().send(Msg::Found { place, f });
             };
             walk::walk(root, min_size, crate::scan::local::thread_count(), &inner.cancel, counters, &emit);
             Ok(())
         }
-        Spec::Ssh { host, path } => list_ssh(place, host, path, min_size, inner, tx),
-        Spec::Rclone(remote) => list_rclone(place, remote, min_size, inner, tx),
     }
-}
-
-fn list_ssh(place: usize, host: &str, path: &str, min_size: u64, inner: &Arc<Inner>, tx: &Sender<Msg>) -> Result<(), String> {
-    use crate::scan::remote::{agent_path, prepare_ssh, sh_quote, ssh_command, unescape, Method};
-    let progress = crate::scan::Progress::default();
-    if !matches!(prepare_ssh(host, &progress)?, Method::Agent) {
-        return Err("the server needs the SquirrelDisk agent, which could not be installed".into());
-    }
-    let mut child = ssh_command(host)
-        .arg(format!("{} --agent dupes-list {} {min_size}", agent_path(), sh_quote(path)))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let c = &inner.counters[place];
-    let reader = BufReader::new(child.stdout.take().unwrap());
-    let mut finished = false;
-    for line in reader.lines() {
-        if inner.cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            return Err("cancelled".into());
-        }
-        let Ok(line) = line else { break };
-        let mut it = line.split('\t');
-        match it.next() {
-            Some("F") => {
-                let v: Vec<&str> = it.collect();
-                if v.len() < 6 {
-                    continue;
-                }
-                let n = |k: usize| v[k].parse::<u64>().unwrap_or(0);
-                let f = Found { size: n(0), mtime: v[1].parse().unwrap_or(0), dev: n(2), ino: n(3), nlink: n(4) as u32, clone: None, path: unescape(v[5]) };
-                let _ = tx.send(Msg::Found { place, f, cloud: None });
-            }
-            Some("P") => {
-                let v: Vec<u64> = it.map(|x| x.parse().unwrap_or(0)).collect();
-                if v.len() >= 2 {
-                    c.files.store(v[0], Ordering::Relaxed);
-                    c.bytes.store(v[1], Ordering::Relaxed);
-                }
-            }
-            Some("D") => finished = true,
-            _ => {}
-        }
-    }
-    let mut err = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = std::io::Read::read_to_string(&mut e, &mut err);
-    }
-    let _ = child.wait();
-    if finished {
-        Ok(())
-    } else {
-        Err(err.lines().last().unwrap_or("the server stopped answering").to_string())
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct LsEntry {
-    #[serde(rename = "Path")]
-    path: String,
-    #[serde(rename = "Size", default)]
-    size: i64,
-    #[serde(rename = "ModTime", default)]
-    mod_time: String,
-    #[serde(rename = "Hashes", default)]
-    hashes: HashMap<String, String>,
 }
 
 /// What identifies a file when the system gives no inode (Windows): its
@@ -770,263 +585,14 @@ fn path_key(path: &str, windows: bool) -> String {
     }
 }
 
-/// `remote:dir` + `a/b.jpg`
-pub fn rclone_join(remote: &str, rel: &str) -> String {
-    if remote.ends_with(':') || remote.ends_with('/') {
-        format!("{remote}{rel}")
-    } else {
-        format!("{remote}/{rel}")
-    }
-}
-
-fn list_rclone(place: usize, remote: &str, min_size: u64, inner: &Arc<Inner>, tx: &Sender<Msg>) -> Result<(), String> {
-    let mut c = crate::rclone::command();
-    let mut child = c
-        .args(["lsjson", "-R", "--files-only", "--fast-list", "--no-mimetype", "--hash", "--hash-type", "MD5", "--hash-type", "SHA-1", remote])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot run rclone: {e}"))?;
-    let counters = &inner.counters[place];
-    let reader = BufReader::new(child.stdout.take().unwrap());
-    for line in reader.lines() {
-        if inner.cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            return Err("cancelled".into());
-        }
-        let Ok(line) = line else { break };
-        let l = line.trim().trim_end_matches(',');
-        if !l.starts_with('{') {
-            continue;
-        }
-        let Ok(e) = serde_json::from_str::<LsEntry>(l) else { continue };
-        let size = e.size.max(0) as u64;
-        counters.files.fetch_add(1, Ordering::Relaxed);
-        counters.bytes.fetch_add(size, Ordering::Relaxed);
-        if size < min_size.max(1) {
-            continue;
-        }
-        let md5 = e.hashes.get("md5").and_then(|h| hash::from_hex(h));
-        let sha1 = e.hashes.get("sha1").and_then(|h| hash::from_hex(h));
-        let f = Found { path: rclone_join(remote, &e.path), size, mtime: parse_rfc3339(&e.mod_time), dev: 0, ino: 0, nlink: 1, clone: None };
-        let _ = tx.send(Msg::Found { place, f, cloud: Some((md5, sha1)) });
-    }
-    let mut err = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = std::io::Read::read_to_string(&mut e, &mut err);
-    }
-    let st = child.wait().map_err(|e| e.to_string())?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("rclone failed").to_string())
-    }
-}
-
-/// Seconds since the epoch of an RFC 3339 time (`2024-06-12T10:20:30.5+02:00`).
-fn parse_rfc3339(s: &str) -> i64 {
-    let num = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok());
-    let (Some(y), Some(m), Some(d), Some(hh), Some(mm), Some(ss)) = (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19)) else {
-        return 0;
-    };
-    // days from civil (Howard Hinnant)
-    let y2 = if m <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    let mut t = days * 86400 + hh * 3600 + mm * 60 + ss;
-    // zone
-    let rest = &s[19..];
-    let rest = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    if let Some(sign) = rest.chars().next().filter(|c| *c == '+' || *c == '-') {
-        let h = rest.get(1..3).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-        let mi = rest.get(4..6).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-        let off = h * 3600 + mi * 60;
-        t -= if sign == '+' { off } else { -off };
-    }
-    t
-}
-
-// ---------------------------------------------------------------------------
-// fingerprinting
-
-fn hash_worker(q: Arc<Queue>, tx: Sender<Msg>, inner: Arc<Inner>, kind: ExecKind) {
-    let mut agent: Option<AgentConn> = None;
+fn hash_worker(q: Arc<Queue>, tx: Sender<Msg>, inner: Arc<Inner>) {
     while let Some(job) = q.pop() {
         if inner.cancel.load(Ordering::Relaxed) {
             break;
         }
-        let result = match &kind {
-            ExecKind::Local(_) => hash::file(Path::new(&job.path), job.kind, job.size, &inner.cancel, &inner.read),
-            ExecKind::Ssh(host) => {
-                let r = ssh_hash(&mut agent, host, &job);
-                if r.is_err() {
-                    agent = None;
-                }
-                inner.read.fetch_add(hash::cost(job.kind, job.size), Ordering::Relaxed);
-                r
-            }
-            ExecKind::Rclone(_) => {
-                let r = rclone_hash(&job);
-                inner.read.fetch_add(job.size, Ordering::Relaxed);
-                r
-            }
-        };
+let result=hash::file(Path::new(&job.path), job.kind, job.size, &inner.cancel,&inner.read);
         if tx.send(Msg::Hashed { idx: job.idx, kind: job.kind, result }).is_err() {
             break;
-        }
-    }
-}
-
-/// A `--agent dupes-hash` process on a server, answering one file per line.
-struct AgentConn {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-}
-
-impl Drop for AgentConn {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn ssh_hash(conn: &mut Option<AgentConn>, host: &str, job: &Job) -> Result<Vec<u8>, String> {
-    use crate::scan::remote::{agent_path, escape, ssh_command, unescape};
-    if conn.is_none() {
-        let mut child = ssh_command(host)
-            .arg(format!("{} --agent dupes-hash", agent_path()))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        *conn = Some(AgentConn { child, stdin, stdout });
-    }
-    let c = conn.as_mut().unwrap();
-    writeln!(c.stdin, "{}\t{}\t{}", job.kind.code(), job.size, escape(&job.path)).map_err(|e| e.to_string())?;
-    c.stdin.flush().map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    if c.stdout.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-        return Err("the server stopped answering".into());
-    }
-    let mut it = line.trim_end_matches('\n').splitn(2, '\t');
-    match (it.next(), it.next()) {
-        (Some("H"), Some(hex)) => hash::from_hex(hex).ok_or_else(|| "bad answer".into()),
-        (Some("X"), Some(e)) => Err(unescape(e)),
-        _ => Err("bad answer".into()),
-    }
-}
-
-/// Cloud files the provider gave no fingerprint for: rclone reads them.
-fn rclone_hash(job: &Job) -> Result<Vec<u8>, String> {
-    let name = match job.kind {
-        Kind::Md5 => "MD5",
-        Kind::Sha1 => "SHA-1",
-        _ => return Err("not available for cloud files".into()),
-    };
-    let out = crate::rclone::command()
-        .args(["hashsum", name, "--download", &job.path])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run rclone: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace().next().and_then(hash::from_hex).ok_or_else(|| "rclone could not read it".into())
-}
-
-// ---------------------------------------------------------------------------
-// remembered fingerprints
-
-const CACHE_MAX: usize = 2_000_000;
-const CACHE_FILE: &str = "dupes-cache-v2.bin";
-/// Quick, sampled and full fingerprints.
-const SLOTS: usize = 3;
-
-/// (device, inode, size, mtime) → quick, sampled and full fingerprints.
-type CacheMap = HashMap<(u64, u64, u64, i64), [Option<[u8; 16]>; SLOTS]>;
-
-fn cache_slot(kind: Kind) -> Option<usize> {
-    match kind {
-        Kind::Partial => Some(0),
-        Kind::Sample => Some(1),
-        Kind::Full => Some(2),
-        _ => None,
-    }
-}
-
-#[derive(Default)]
-struct Cache {
-    map: CacheMap,
-    changed: bool,
-}
-
-impl Cache {
-    fn path() -> Option<PathBuf> {
-        if cfg!(test) {
-            return None;
-        }
-        crate::settings::config_dir().map(|d| d.join(CACHE_FILE))
-    }
-
-    fn load() -> Cache {
-        let mut c = Cache::default();
-        let Some(bytes) = Self::path().and_then(|p| std::fs::read(p).ok()) else { return c };
-        const REC: usize = 8 * 4 + 1 + 16 * SLOTS;
-        for r in bytes.chunks_exact(REC) {
-            let u = |k: usize| u64::from_le_bytes(r[k * 8..k * 8 + 8].try_into().unwrap());
-            let has = r[32];
-            let slot = |k: usize| (has & (1 << k) != 0).then(|| <[u8; 16]>::try_from(&r[33 + 16 * k..49 + 16 * k]).unwrap());
-            c.map.insert((u(0), u(1), u(2), u(3) as i64), [slot(0), slot(1), slot(2)]);
-        }
-        c
-    }
-
-    fn get(&self, dev: u64, ino: u64, size: u64, mtime: i64, kind: Kind) -> Option<Vec<u8>> {
-        let k = cache_slot(kind)?;
-        self.map.get(&(dev, ino, size, mtime)).and_then(|v| v[k]).map(|h| h.to_vec())
-    }
-
-    fn put(&mut self, dev: u64, ino: u64, size: u64, mtime: i64, kind: Kind, h: &[u8]) {
-        let Some(k) = cache_slot(kind) else { return };
-        let Ok(h) = <[u8; 16]>::try_from(h) else { return };
-        if self.map.len() >= CACHE_MAX && !self.map.contains_key(&(dev, ino, size, mtime)) {
-            return;
-        }
-        self.map.entry((dev, ino, size, mtime)).or_default()[k] = Some(h);
-        self.changed = true;
-    }
-
-    fn save(&self) {
-        if !self.changed {
-            return;
-        }
-        let Some(path) = Self::path() else { return };
-        let mut out = Vec::with_capacity(self.map.len() * (33 + 16 * SLOTS));
-        for ((dev, ino, size, mtime), slots) in &self.map {
-            for v in [*dev, *ino, *size, *mtime as u64] {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-            out.push(slots.iter().enumerate().fold(0u8, |b, (k, h)| b | ((h.is_some() as u8) << k)));
-            for h in slots {
-                out.extend_from_slice(&h.unwrap_or_default());
-            }
-        }
-        // the first format: start over
-        if let Some(old) = path.parent().map(|d| d.join("dupes-cache.bin")) {
-            let _ = std::fs::remove_file(old);
-        }
-        if let Some(d) = path.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, out).is_ok() {
-            let _ = std::fs::rename(tmp, path);
         }
     }
 }
@@ -1093,14 +659,5 @@ mod tests {
     fn windows_paths_are_one_file() {
         assert_eq!(path_key("C:/Photos/a\\IMG.JPG", true), path_key("c:\\photos\\A\\img.jpg", true));
         assert_ne!(path_key("/a/IMG.JPG", false), path_key("/a/img.jpg", false));
-    }
-
-    #[test]
-    fn rfc3339() {
-        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), 0);
-        assert_eq!(parse_rfc3339("2024-06-12T10:20:30.123+02:00"), 1718180430);
-        assert_eq!(parse_rfc3339("garbage"), 0);
-        assert_eq!(rclone_join("gdrive:", "a/b.jpg"), "gdrive:a/b.jpg");
-        assert_eq!(rclone_join("gdrive:Foto", "a.jpg"), "gdrive:Foto/a.jpg");
     }
 }

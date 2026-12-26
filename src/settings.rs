@@ -12,36 +12,8 @@ pub fn home_dir() -> Option<PathBuf> {
     }
 }
 
-/// A config folder chosen by the user instead of the system one:
-/// `SQUIRRELDISK_CONFIG_DIR`, or a `portable` folder next to the executable
-/// (next to the AppImage file, not inside its mount).
-pub fn portable_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("SQUIRRELDISK_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        return Some(PathBuf::from(d));
-    }
-    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()).or_else(|| std::env::current_exe().ok())?;
-    exe.parent().map(|d| d.join("portable")).filter(|d| d.is_dir())
-}
-
-pub fn config_dir() -> Option<PathBuf> {
-    if let Some(d) = portable_dir() {
-        return Some(d);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().map(|h| h.join("Library/Application Support/SquirrelDisk"))
-    }
-    #[cfg(windows)]
-    {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("SquirrelDisk"))
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home_dir().map(|h| h.join(".config")))
-            .map(|c| c.join("squirreldisk"))
-    }
+fn config_dir()->Option<PathBuf> {
+    home_dir().map(|h|h.join("Library/Application Support/SquirrelDisk Offline"))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -53,21 +25,10 @@ pub struct Settings {
     pub sound: bool,
     pub volume: f32,
     pub shader_fx: bool,
-    pub auto_update: bool,
-    /// Download new versions in the background; they're applied on restart.
-    pub auto_install: bool,
     pub rings: usize,
     /// "sunburst" (default) or "treemap".
     pub chart_style: String,
     pub watch_fs: bool,
-    pub ssh_history: Vec<String>,
-    pub backup_folder: Option<String>,
-    pub backup_remote: Option<String>,
-    pub skipped_version: Option<String>,
-    /// "Scan with SquirrelDisk" in the file manager's menu for folders.
-    pub folder_menu: bool,
-    /// The `squirreldisk` command was set up (or tried) at first launch.
-    pub cli_offered: bool,
     /// Stripes in the charts over what can be cleaned (see `cleanup`).
     pub cleanup_stripes: bool,
 }
@@ -80,17 +41,9 @@ impl Default for Settings {
             sound: false,
             volume: 0.6,
             shader_fx: true,
-            auto_update: true,
-            auto_install: true,
             rings: 6,
             chart_style: "sunburst".into(),
             watch_fs: true,
-            ssh_history: Vec::new(),
-            backup_folder: None,
-            backup_remote: None,
-            skipped_version: None,
-            folder_menu: false,
-            cli_offered: false,
             cleanup_stripes: true,
         }
     }
@@ -103,8 +56,7 @@ impl Settings {
 
     pub fn load() -> Settings {
         Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|p| crate::storage::open(&p).ok().and_then(|f|serde_json::from_reader::<_,Settings>(f).ok()))
             .unwrap_or_default()
     }
 
@@ -112,13 +64,26 @@ impl Settings {
         if crate::scan::demo::enabled() {
             return; // demo recordings must not touch the user's settings
         }
-        if let Some(p) = Self::path() {
-            if let Some(d) = p.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            if let Ok(s) = serde_json::to_string_pretty(self) {
-                let _ = std::fs::write(p, s);
+        let _=self.write_preferences();
+    }
+    fn write_preferences(&self)->std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::io::Write;
+        let Some(home)=home_dir() else{return Ok(())};
+        let mut dir=home;
+        for component in ["Library","Application Support","SquirrelDisk Offline"]{
+            if !crate::storage::folder(&dir){return Ok(())}
+            dir.push(component);
+            match std::fs::create_dir(&dir){
+                Ok(())=>(),
+                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
+                Err(e)=>return Err(e)
             }
         }
+        if !crate::storage::folder(&dir){return Ok(())}
+        let tmp=dir.join(format!(".settings-{}",std::process::id()));
+        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW_ANY).open(&tmp)?;
+        file.write_all(&serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(tmp,dir.join("settings.json"))
     }
 }
