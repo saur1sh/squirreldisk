@@ -1,6 +1,6 @@
 [package]
 name = "squirreldisk-offline"
-version = "2.7.0"
+version = "2.7.0-offline.2"
 edition = "2021"
 description = "Local-only disk usage analyzer for Apple Silicon"
 license = "AGPL-3.0-only"

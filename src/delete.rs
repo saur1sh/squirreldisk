@@ -49,10 +49,9 @@ fn snapshot(path: &Path, cancel: &AtomicBool) -> io::Result<Snapshot> {
             return Err(io::Error::other(reason));
         }
         if in_library(name)
-            || name.split('/').any(|part| {
-                matches!(part.to_ascii_lowercase().as_str(), ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker" | "keychains" | ".trash" | ".trashes")
-                    || part.to_ascii_lowercase().ends_with(".app")
-            })
+            || name
+                .split('/')
+                .any(|part| matches!(part.to_ascii_lowercase().as_str(), ".trash" | ".trashes") || part.to_ascii_lowercase().ends_with(".app"))
         {
             return Err(io::Error::other("Protected library, app or private folder"));
         }
@@ -83,7 +82,7 @@ struct Item {
     keep: Option<(PathBuf, Stamp)>,
 }
 fn current(t: &remove::Target, size: u64) -> io::Result<Stamp> {
-    let m = storage::checked(t.path.as_ref())?;
+    let m = storage::readable_metadata(t.path.as_ref())?;
     let stamp = Stamp::of(&m);
     if !m.is_file() || stamp.len != size || stamp.id != t.identity || stamp.modified != t.mtime || t.identity.1 == 0 {
         return Err(io::Error::other("Changed since comparison"));
@@ -204,7 +203,7 @@ impl Approved {
             let mut attempt = || {
                 if let Some((keeper, stamp)) = &item.keep {
                     remove::verify(path, keeper, stamp.len, &p.cancel)?;
-                    if Stamp::of(&storage::checked(keeper)?) != *stamp {
+                    if Stamp::of(&storage::readable_metadata(keeper)?) != *stamp {
                         return Err(io::Error::other("Retained copy changed"));
                     }
                 }
@@ -245,7 +244,7 @@ mod tests {
     };
     use std::{fs, os::unix::fs::symlink};
     fn fixture(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("sqd-offline-{tag}-{}", std::process::id()));
+        let root = crate::storage::test_dir().join(format!("sqd-offline-{tag}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         root
     }
@@ -308,6 +307,41 @@ mod tests {
         assert!(!storage::folder(&link));
         assert!(!storage::folder(&link.join("child")));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn private_paths_block_hashing_review_and_verification() {
+        use crate::dupes::hash::{file, Kind};
+        let root = fixture("private-review");
+        let ordinary = root.join("sample.bin");
+        let sample = vec![7; 131072];
+        fs::write(&ordinary, &sample).unwrap();
+        let cancel = AtomicBool::new(false);
+        let bytes = AtomicU64::new(0);
+        for name in ["nested/.ssh/sample", "nested/Cookies.sqlite-shm", "nested/Login Data", "nested/Key4.db", "nested/.aws/config"] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &sample).unwrap();
+            assert_eq!(storage::open(&path).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            for kind in [Kind::Full, Kind::Sample, Kind::Partial] {
+                assert!(file(&path, kind, sample.len() as u64, &cancel, &bytes).is_err());
+            }
+            assert_eq!(bytes.load(Ordering::Relaxed), 0);
+            assert_eq!(review(selection(&path)).count(), 0);
+            assert_eq!(review(selection(&root.join("nested"))).count(), 0);
+            for (a, b) in [(&path, &ordinary), (&ordinary, &path)] {
+                assert_eq!(review(batch(a, b)).count(), 0);
+                assert_eq!(remove::verify(a, b, sample.len() as u64, &cancel).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            }
+            fs::remove_dir_all(root.join("nested")).unwrap();
+        }
+        let keeper = root.join("keeper");
+        fs::write(&keeper, &sample).unwrap();
+        let approved = review(batch(&ordinary, &keeper)).confirm(true, true).unwrap();
+        fs::hard_link(&keeper, root.join("Cookies")).unwrap();
+        assert!(storage::open(&keeper).is_err());
+        blocked(approved);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

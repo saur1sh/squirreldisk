@@ -612,6 +612,10 @@ impl App {
             return;
         }
         if self.screen == Screen::Dupes {
+            if crate::safety::private_path(path) {
+                self.open_modal(Modal::Error { title: "Protected folder".into(), message: crate::safety::PRIVATE.into() });
+                return;
+            }
             if let Some(d) = self.dupes.as_mut() {
                 d.add_place(super::dupes::place_for(&target));
                 self.sfx(Sfx::Blip);
@@ -1036,7 +1040,7 @@ mod offline_tests {
     use std::fs;
     #[test]
     fn layouts_drilldown_and_cancellation() {
-        let root = std::env::temp_dir().join(format!("sqd-layouts-{}", std::process::id()));
+        let root = crate::storage::test_dir().join(format!("sqd-layouts-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("folder")).unwrap();
         let file = root.join("folder/data");
@@ -1076,7 +1080,7 @@ mod offline_tests {
 
     #[test]
     fn live_change_updates_tree() {
-        let root = std::env::temp_dir().join(format!("sqd-live-{}", std::process::id()));
+        let root = crate::storage::test_dir().join(format!("sqd-live-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let tree = Arc::new(std::sync::RwLock::new(scan::local::scan_blocking(&root, Default::default(), Arc::default())));
         let watch = FsWatch::new(&root).expect("FSEvents registration");

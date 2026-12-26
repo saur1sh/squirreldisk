@@ -1,6 +1,5 @@
 {"rules": [
  {"name": "Hugging Face", "os": "unix", "review": true, "cache": ["~/.cache/huggingface/", "$XDG_CACHE_HOME/huggingface/", "~/.cache/torch/", "~/.cache/whisper/", "~/.ollama/models/"]},
- {"name": "Hugging Face", "os": "windows", "review": true, "cache": ["~/.cache/huggingface/", "~/.cache/torch/", "~/.cache/whisper/", "~/.ollama/models/"]},
  {"name": "macOS", "os": "macos", "cache": ["~/Library/Caches/*", "~/Library/Containers/*/Data/Library/Caches/*", "~/Library/Group Containers/*/Library/Caches/*"], "logs": ["~/Library/Logs/*", "~/Library/Containers/*/Data/Library/Logs/*"], "crash": ["~/Library/Logs/DiagnosticReports/*", "/Library/Logs/DiagnosticReports/*"]},
  {"name": "Chromium / Electron", "os": "macos", "cache": [
   "~/Library/Application Support/*/Cache/", "~/Library/Application Support/*/Code Cache/", "~/Library/Application Support/*/GPUCache/",
@@ -21,16 +20,6 @@
   "$XDG_CONFIG_HOME/*/Service Worker/CacheStorage/", "$XDG_CONFIG_HOME/*/*/Cache/", "$XDG_CONFIG_HOME/*/*/Code Cache/", "$XDG_CONFIG_HOME/*/*/GPUCache/"]},
  {"name": "apt / dnf / pacman", "os": "linux", "cache": ["f:/var/cache/apt/archives/*.deb", "/var/cache/dnf/*", "f:/var/cache/pacman/pkg/*"]},
  {"name": "Linux", "os": "linux", "review": true, "trash": ["$XDG_DATA_HOME/Trash/files/*", "$XDG_DATA_HOME/Trash/info/*"]},
-
- {"name": "Windows", "os": "windows", "temp": ["%LocalAppData%/Temp/*"], "cache": ["%LocalAppData%/Microsoft/Windows/INetCache/*"], "crash": ["%LocalAppData%/CrashDumps/*", "%LocalAppData%/Microsoft/Windows/WER/*"]},
- {"name": "DirectX / NVIDIA / AMD", "os": "windows", "cache": ["%LocalAppData%/D3DSCache/*", "%LocalAppData%/NVIDIA/DXCache/*", "%LocalAppData%/NVIDIA/GLCache/*", "%LocalAppData%/AMD/DxCache/*", "%LocalAppData%/AMD/GLCache/*"]},
- {"name": "Chromium / Electron", "os": "windows", "cache": [
-  "%AppData%/*/Cache/", "%AppData%/*/Code Cache/", "%AppData%/*/GPUCache/", "%AppData%/*/CachedData/", "%AppData%/*/Service Worker/CacheStorage/",
-  "%LocalAppData%/*/User Data/*/Cache/", "%LocalAppData%/*/User Data/*/Code Cache/", "%LocalAppData%/*/User Data/*/GPUCache/",
-  "%LocalAppData%/*/*/User Data/*/Cache/", "%LocalAppData%/*/*/User Data/*/Code Cache/", "%LocalAppData%/*/*/User Data/*/GPUCache/"]},
- {"name": "npm", "os": "windows", "cache": ["%LocalAppData%/npm-cache/_cacache/", "%AppData%/npm-cache/_cacache/"]},
- {"name": "pip", "os": "windows", "cache": ["%LocalAppData%/pip/Cache/*"]},
- {"name": "Yarn", "os": "windows", "cache": ["%LocalAppData%/Yarn/Cache/*"]},
 
  {"name": "npm", "os": "unix", "cache": ["~/.npm/_cacache/"]},
  {"name": "Cargo", "cache": ["~/.cargo/registry/cache/*", "~/.cargo/registry/src/*"]},

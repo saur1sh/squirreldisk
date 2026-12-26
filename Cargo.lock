@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "squirreldisk-offline"
-version = "2.7.0"
+version = "2.7.0-offline.2"
 dependencies = [
  "eframe",
  "egui_glow",

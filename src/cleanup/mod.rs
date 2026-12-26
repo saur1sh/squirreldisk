@@ -4,13 +4,13 @@
 //! The rules are `assets/cleanup/*.json`:
 //!
 //! ```json
-//! {"os": "windows", "rules": [{"name": "Xcode", "os": "macos", "review": true,
+//! {"rules": [{"name": "Xcode", "os": "macos", "review": true,
 //!   "build": ["~/Library/Developer/Xcode/Archives/*"]}]}
 //! ```
 //!
 //! - `cache`, `logs`, `temp`, `crash`, `build`, `trash`: the keys of that kind.
-//! - `os`: `macos`, `linux`, `windows` or `unix` (both of the first two); on the
-//!   file, it is the default of every rule.
+//! - `os` selects macOS, Linux or both Unix platforms. A file-level value
+//!   supplies the default for every rule.
 //! - `review`: never picked by itself, it may hold something wanted.
 //! - `beside`: a file that must be next to what is found (`package.json` beside
 //!   `node_modules`); `contains`: a file that must be inside it. Both are looked
@@ -18,11 +18,11 @@
 //! - `except`: keys under which the rule finds nothing.
 //!
 //! A key is an absolute path with `/` between names, starting with `/`, `~`,
-//! `$XDG_CACHE_HOME`, `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` or a Windows folder
-//! such as `%LocalAppData%`. Within a name `*`, `?` and `[0-9]` work as in a
+//! `$XDG_CACHE_HOME`, `$XDG_CONFIG_HOME` or `$XDG_DATA_HOME`.
+//! Within a name `*`, `?` and `[0-9]` work as in a
 //! shell, and a name `**` stands for any number of folders. A key ending in `/`
 //! finds folders, one starting with `f:` finds files, any other finds both.
-//! Names are compared ignoring case on macOS and Windows.
+//! Names are compared ignoring case on macOS.
 //!
 //! Finding deletes nothing: [`crate::safety`] still has the last word, and every
 //! deletion is confirmed by the user.
@@ -35,9 +35,6 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 const COMMON: &str = include_str!("../../assets/cleanup/common.json");
-#[cfg(any(windows, test))]
-const WINDOWS: &str = include_str!("../../assets/cleanup/windows.json");
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub enum What {
     Cache,
@@ -136,8 +133,7 @@ impl Matches {
 pub struct Env {
     pub os: Os,
     home: Option<String>,
-    /// Lowercase name → its folders (`%ProgramFiles%` is two on 64-bit Windows).
-    vars: HashMap<String, Vec<String>>,
+    vars: HashMap<&'static str, String>,
 }
 
 impl Env {
@@ -147,36 +143,12 @@ impl Env {
         Env::new(Os::current(), home, get)
     }
 
-    /// `var` reads an environment variable.
     pub fn new(os: Os, home: Option<String>, var: impl Fn(&str) -> Option<String>) -> Env {
-        let mut vars: HashMap<String, Vec<String>> = HashMap::new();
-        let mut set = |name: &str, values: Vec<Option<String>>| {
-            let mut v: Vec<String> = Vec::new();
-            for x in values.into_iter().flatten() {
-                if !v.iter().any(|y| y.eq_ignore_ascii_case(&x)) {
-                    v.push(x);
-                }
+        let mut vars = HashMap::new();
+        for (key, default) in [("XDG_CACHE_HOME", ".cache"), ("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share")] {
+            if let Some(path) = var(key).or_else(|| home.as_ref().map(|h| format!("{h}/{default}"))) {
+                vars.insert(key, path);
             }
-            if !v.is_empty() {
-                vars.insert(name.to_ascii_lowercase(), v);
-            }
-        };
-        let h = |rest: &str| home.as_ref().map(|h| format!("{h}/{rest}"));
-        if os == Os::Windows {
-            for k in ["LocalAppData", "AppData", "ProgramData", "UserProfile", "Public", "Temp", "UserName"] {
-                set(k, vec![var(k)]);
-            }
-            set("UserProfile", vec![home.clone(), var("UserProfile")]);
-            set("ProgramFiles", vec![var("ProgramFiles"), var("ProgramFiles(x86)"), var("ProgramW6432")]);
-            set("CommonProgramFiles", vec![var("CommonProgramFiles"), var("CommonProgramFiles(x86)"), var("CommonProgramW6432")]);
-            set("WinDir", vec![var("SystemRoot"), var("WinDir")]);
-            set("SystemDrive", vec![var("SystemDrive")]);
-            set("LocalLowAppData", vec![h("AppData/LocalLow")]);
-            set("Documents", vec![h("Documents")]);
-        } else {
-            set("XDG_CACHE_HOME", vec![var("XDG_CACHE_HOME").or_else(|| h(".cache"))]);
-            set("XDG_CONFIG_HOME", vec![var("XDG_CONFIG_HOME").or_else(|| h(".config"))]);
-            set("XDG_DATA_HOME", vec![var("XDG_DATA_HOME").or_else(|| h(".local/share"))]);
         }
         Env { os, home, vars }
     }
@@ -185,29 +157,23 @@ impl Env {
         match os {
             "macos" => self.os == Os::Mac,
             "linux" => self.os == Os::Linux,
-            "windows" => self.os == Os::Windows,
-            "unix" => self.os != Os::Windows,
+            "unix" => true,
             _ => false,
         }
     }
 
-    /// The absolute paths a key stands for, as lists of names.
-    fn expand(&self, key: &str) -> Vec<Vec<String>> {
-        let names = |p: &str| -> Vec<String> { p.split(['/', '\\']).filter(|c| !c.is_empty()).map(str::to_string).collect() };
-        let (heads, rest): (Vec<String>, &str) = if let Some(r) = key.strip_prefix('~') {
-            (self.home.iter().cloned().collect(), r)
+    fn expand(&self, key: &str) -> Option<Vec<String>> {
+        let (base, rest) = if let Some(r) = key.strip_prefix('~') {
+            (self.home.as_deref()?, r)
         } else if let Some(r) = key.strip_prefix('$') {
             let end = r.find('/').unwrap_or(r.len());
-            (self.vars.get(&r[..end].to_ascii_lowercase()).cloned().unwrap_or_default(), &r[end..])
-        } else if let Some(r) = key.strip_prefix('%') {
-            let Some(end) = r.find('%') else { return Vec::new() };
-            (self.vars.get(&r[..end].to_ascii_lowercase()).cloned().unwrap_or_default(), &r[end + 1..])
-        } else if key.starts_with('/') && self.os != Os::Windows {
-            (vec![String::new()], key)
+            (self.vars.get(&r[..end])?.as_str(), &r[end..])
+        } else if key.starts_with('/') {
+            ("", key)
         } else {
-            return Vec::new();
+            return None;
         };
-        heads.iter().map(|h| names(&format!("{h}/{rest}"))).filter(|n| !n.is_empty()).collect()
+        Some(format!("{base}/{rest}").split('/').filter(|c| !c.is_empty()).map(str::to_owned).collect())
     }
 }
 
@@ -239,13 +205,7 @@ impl Rules {
     /// The rules built into the app, for this computer.
     pub fn builtin() -> &'static Rules {
         static RULES: OnceLock<Rules> = OnceLock::new();
-        RULES.get_or_init(|| {
-            #[cfg(windows)]
-            let files = [COMMON, WINDOWS];
-            #[cfg(not(windows))]
-            let files = [COMMON];
-            Rules::compile(&files, &Env::current())
-        })
+        RULES.get_or_init(|| Rules::compile(&[COMMON], &Env::current()))
     }
 
     pub fn rule(&self, i: u32) -> &Rule {
@@ -300,10 +260,10 @@ impl Rules {
         } else {
             Want::Any
         };
-        for names in env.expand(key) {
+        if let Some(names) = env.expand(key) {
             // a key as wide as a whole drive or home is never one to clean
-            if !deny && names.len() < 2 {
-                continue;
+            if names.is_empty() || (!deny && names.len() < 2) {
+                return;
             }
             let comps = names
                 .iter()
@@ -532,23 +492,6 @@ mod tests {
         Env::new(Os::Mac, Some("/Users/ann".into()), |_| None)
     }
 
-    fn windows() -> Env {
-        let vars = |k: &str| {
-            Some(match k {
-                "LocalAppData" => r"C:\Users\ann\AppData\Local",
-                "AppData" => r"C:\Users\ann\AppData\Roaming",
-                "ProgramFiles" | "ProgramW6432" => r"C:\Program Files",
-                "ProgramFiles(x86)" => r"C:\Program Files (x86)",
-                "ProgramData" => r"C:\ProgramData",
-                "SystemRoot" => r"C:\Windows",
-                "SystemDrive" => "C:",
-                _ => return None,
-            })
-            .map(str::to_string)
-        };
-        Env::new(Os::Windows, Some(r"C:\Users\ann".into()), vars)
-    }
-
     /// A tree from `/`-separated paths; a trailing `/` makes a folder.
     fn tree(root: &str, paths: &[&str]) -> Tree {
         let mut t = Tree::new(root, root, Source::Local);
@@ -605,7 +548,7 @@ mod tests {
         let t = tree(
             "/",
             &[
-                "Users/ann/Library/Caches/com.app/",
+                "Users/ann/Library/Caches/sample-cache/",
                 "Users/ann/Library/Caches/blob",
                 "Users/ann/Library/Logs/x.log",
                 "Users/ann/Library/Logs/keep.txt",
@@ -619,16 +562,16 @@ mod tests {
             found(&rules, &t),
             [
                 "Users/ann/Library/Caches/blob Cache A",
-                "Users/ann/Library/Caches/com.app Cache A",
+                "Users/ann/Library/Caches/sample-cache Cache A",
                 "Users/ann/Library/Logs/x.log Logs A",
                 "Users/ann/tmp-stuff Temp B"
             ]
         );
         // the same from a scan of the home folder, or of the caches themselves
-        let t = tree("/Users/ann", &["Library/Caches/com.app/", "Documents/a/"]);
-        assert_eq!(found(&rules, &t), ["Library/Caches/com.app Cache A"]);
-        let t = tree("/Users/ann/Library/Caches", &["com.app/"]);
-        assert_eq!(found(&rules, &t), ["com.app Cache A"]);
+        let t = tree("/Users/ann", &["Library/Caches/sample-cache/", "Documents/a/"]);
+        assert_eq!(found(&rules, &t), ["Library/Caches/sample-cache Cache A"]);
+        let t = tree("/Users/ann/Library/Caches", &["sample-cache/"]);
+        assert_eq!(found(&rules, &t), ["sample-cache Cache A"]);
     }
 
     #[test]
@@ -653,7 +596,7 @@ mod tests {
 
     #[test]
     fn beside_and_contains_look_on_disk() {
-        let dir = std::env::temp_dir().join(format!("sd-cleanup-{}", std::process::id()));
+        let dir = crate::storage::test_dir().join(format!("sd-cleanup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["p/node_modules", "q/node_modules", "v/.venv", "w/.venv"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -674,31 +617,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_folders_and_case() {
-        let rules = Rules::compile(
-            &[
-                r#"{"os": "windows", "rules": [{"name": "Chrome", "cache": ["%LocalAppData%/Google/Chrome*/User Data/*/*Cache*/"]}, {"name": "Games", "logs": ["f:%ProgramFiles%/Game/**/*.log"]}]}"#,
-            ],
-            &windows(),
-        );
-        let t = tree(
-            "C:\\",
-            &[
-                "Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache/",
-                "Users/ann/AppData/Local/Google/Chrome/User Data/Default/History",
-                "Program Files (x86)/Game/a/b/RUN.LOG",
-                "Program Files/Game/x.txt",
-            ],
-        );
-        assert_eq!(
-            found(&rules, &t),
-            ["Program Files (x86)/Game/a/b/RUN.LOG Logs Games", "Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache Cache Chrome"]
-        );
-        // the same rules mean nothing on a Mac
-        assert!(Rules::compile(&[r#"{"os": "windows", "rules": [{"name": "x", "cache": ["%LocalAppData%/x/"]}]}"#], &mac()).pats.is_empty());
-    }
-
-    #[test]
     fn marks_reach_inside_what_is_found() {
         let rules = Rules::compile(&[r#"{"rules": [{"name": "A", "cache": ["~/c/"]}]}"#], &mac());
         let t = tree("/Users/ann", &["c/a/b", "d/e"]);
@@ -712,9 +630,7 @@ mod tests {
 
     #[test]
     fn builtin_rules_parse_and_are_safe() {
-        for (env, files) in
-            [(mac(), vec![COMMON]), (Env::new(Os::Linux, Some("/home/ann".into()), |_| None), vec![COMMON]), (windows(), vec![COMMON, WINDOWS])]
-        {
+        for (env, files) in [(mac(), vec![COMMON]), (Env::new(Os::Linux, Some("/home/ann".into()), |_| None), vec![COMMON])] {
             for f in &files {
                 let parsed: FileJson = serde_json::from_str(f).unwrap_or_else(|e| panic!("{e}"));
                 assert!(!parsed.rules.is_empty());
@@ -729,7 +645,7 @@ mod tests {
                     .iter()
                     .map(|c| if let Comp::Name { pat, .. } = c { String::from_utf8_lossy(pat).into_owned() } else { unreachable!() })
                     .collect();
-                let path = if env.os == Os::Windows { format!("{}\\{}", path[0], path[1..].join("\\")) } else { format!("/{}", path.join("/")) };
+                let path = format!("/{}", path.join("/"));
                 assert!(!safety.check(&path).is_forbidden(), "{path} ({})", rules.rules[p.rule as usize].name);
             }
         }

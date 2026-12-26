@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn small_files_partial_equals_full() {
-        let dir = std::env::temp_dir().join(format!("sqd-hash-{}", std::process::id()));
+        let dir = crate::storage::test_dir().join(format!("sqd-hash-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (no, read) = (AtomicBool::new(false), AtomicU64::new(0));
         let small = dir.join("small");

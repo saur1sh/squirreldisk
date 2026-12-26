@@ -812,7 +812,7 @@ impl App {
             let id = Id::new("dupes-exact");
             let resp = ui
                 .interact(hit, id, Sense::click())
-                .on_hover_text("Full hashing is on by default. Sampling can miss differences. Trash always requires a byte-for-byte match.");
+                .on_hover_text("Credential stores, browser profiles and hard links are skipped. Sampling can miss differences. Trash always requires a byte-for-byte match.");
             if resp.clicked() {
                 d.exact = !d.exact;
                 if !matches!(d.run, Run::Idle | Run::Mock(_)) {
@@ -1100,7 +1100,9 @@ impl App {
             match &items[k].3 {
                 Pick::Folder => {
                     for p in rfd::FileDialog::new().set_title(tr("Choose folders to compare")).pick_folders().unwrap_or_default() {
-                        if crate::storage::folder(&p) {
+                        if crate::safety::private_path(&p) {
+                            self.toasts.push(crate::safety::PRIVATE.into(), theme.warn);
+                        } else if crate::storage::folder(&p) {
                             d.add_place(place_for(&Target::Folder(p)));
                         } else {
                             self.toasts.push(crate::storage::SKIP.into(), theme.warn);
@@ -2293,8 +2295,24 @@ mod tests {
 #[cfg(test)]
 mod preview_tests {
     #[test]
+    fn protected_images_have_no_preview_or_dimensions() {
+        let root = crate::storage::test_dir().join(format!("sqd-preview-private-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let bytes = include_bytes!("../../assets/icon/icon-64.png");
+        for name in [".aws/a.png", "Library/Application Support/Google/Chrome/Default/a.png", "Cookies", "Login Data-journal"] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            let name = path.to_str().unwrap();
+            assert!(super::read_meta(name).is_none());
+            assert!(super::thumbnail(name).is_none());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn in_memory_preview_rejects_links() {
-        let dir = std::env::temp_dir().join(format!("sqd-preview-{}", std::process::id()));
+        let dir = crate::storage::test_dir().join(format!("sqd-preview-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("a.png");
         let link = dir.join("b.png");

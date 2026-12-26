@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn scans_fake_tree() {
-        let base = std::env::temp_dir().join(format!("sqd-test-scan-{}", std::process::id()));
+        let base = crate::storage::test_dir().join(format!("sqd-test-scan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("a/b")).unwrap();
         fs::write(base.join("a/big.bin"), vec![1u8; 200_000]).unwrap();
@@ -572,7 +572,7 @@ mod tests {
     }
     #[test]
     fn rescans_one_folder_in_place() {
-        let base = std::env::temp_dir().join(format!("sqd-test-rescan-{}", std::process::id()));
+        let base = crate::storage::test_dir().join(format!("sqd-test-rescan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("a/b")).unwrap();
         fs::write(base.join("a/b/one.bin"), vec![1u8; 200_000]).unwrap();
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn counts_apfs_clones_once() {
         use std::os::unix::ffi::OsStrExt;
-        let base = std::env::temp_dir().join(format!("sqd-test-clone-{}", std::process::id()));
+        let base = crate::storage::test_dir().join(format!("sqd-test-clone-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("one.bin"), vec![7u8; 1 << 20]).unwrap();

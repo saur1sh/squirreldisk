@@ -5,6 +5,8 @@
 //! * `Caution`   – allowed only after an explicit extra confirmation.
 //! * `Ok`.
 
+use std::path::Path;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Ok,
@@ -22,76 +24,151 @@ impl Verdict {
 pub enum Os {
     Mac,
     Linux,
-    Windows,
 }
 
 impl Os {
     pub fn current() -> Os {
         if cfg!(target_os = "macos") {
             Os::Mac
-        } else if cfg!(windows) {
-            Os::Windows
         } else {
             Os::Linux
         }
     }
 }
 
-/// Normalises a path for comparisons: forward slashes, no `.`, `..`, doubled
-/// or trailing slashes; on Windows lower-case and without the `\\?\` and
-/// `\\.\` prefixes, so every spelling of a place compares equal.
+pub const PRIVATE: &str = "Credential stores and browser profiles are excluded from content comparisons and cleanup.";
+
+/// Check complete components, including those above a directly selected root.
+/// Metadata-only disk usage scans deliberately do not apply this filter.
+pub fn private_path(path: &Path) -> bool {
+    path.ancestors().any(|p| {
+        let Some(name) = p.file_name() else { return false };
+        let Some(name) = name.to_str() else { return true };
+        private_entry(p.parent().unwrap_or(Path::new("")), name)
+    })
+}
+
+/// Called for individual entries when the parent has already passed private_path.
+pub fn private_entry(parent: &Path, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let name = lower.as_str();
+    if matches!(
+        name,
+        ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".kube"
+            | ".docker"
+            | ".password-store"
+            | "keychains"
+            | ".azure"
+            | ".git-credentials"
+            | ".netrc"
+            | ".npmrc"
+            | ".env"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | ".mozilla"
+            | ".pki"
+            | ".1password"
+            | ".secrets"
+            | ".op"
+            | ".vault-token"
+            | ".authinfo"
+            | "id_ed25519_sk"
+            | "id_ecdsa_sk"
+            | "logins.json"
+            | "logins-backup.json"
+            | "cookies.binarycookies"
+            | "cookies.txt"
+            | "cookies.json"
+            | "sessionstore.jsonlz4"
+            | "sessionstore-backups"
+            | "local state"
+    ) || name.starts_with(".env.")
+        || name.ends_with(".keychain-db")
+        || name.ends_with(".keychain")
+    {
+        return true;
+    }
+
+    // SQLite can hold recently written credentials in a journal or WAL.
+    let database = ["-wal", "-shm", "-journal"].iter().find_map(|suffix| name.strip_suffix(suffix)).unwrap_or(name);
+    if matches!(
+        database,
+        "login data"
+            | "login data for account"
+            | "cookies"
+            | "cookies.sqlite"
+            | "web data"
+            | "key3.db"
+            | "key4.db"
+            | "signons.sqlite"
+            | "cert9.db"
+            | "permissions.sqlite"
+    ) {
+        return true;
+    }
+
+    let parent_is = |expected: &str| parent.file_name().is_some_and(|part| part.eq_ignore_ascii_case(expected));
+    match name {
+        "chrome"
+        | "chrome beta"
+        | "chrome canary"
+        | "brave-browser-beta"
+        | "google chrome canary"
+        | "firefox developer edition"
+        | "firefox nightly"
+        | "thunderbird"
+        | "chrome dev"
+        | "google chrome"
+        | "google-chrome"
+        | "chromium"
+        | "firefox"
+        | "waterfox"
+        | "librewolf"
+        | "bravesoftware"
+        | "brave-browser"
+        | "microsoft edge"
+        | "microsoft edge beta"
+        | "microsoft edge dev"
+        | "microsoft edge canary"
+        | "vivaldi"
+        | "arc"
+        | "com.operasoftware.opera"
+        | "zen"
+        | "orion" => parent_is("Application Support") || parent_is("Google") || parent_is(".config"),
+        "safari" | "safari technology preview" | "webkit" | "safarisandboxbroker" => parent_is("Library"),
+        "com.apple.safari" | "com.apple.safaritechnologypreview" => parent_is("Containers"),
+        "group.com.apple.safari" => parent_is("Group Containers"),
+        "gcloud" | "gh" | "op" => parent_is(".config"),
+        "credentials.toml" | "credentials" => parent_is(".cargo"),
+        "user data" => ["Chrome", "Chromium", "Edge", "Brave-Browser"].iter().any(|p| parent_is(p)),
+        _ => false,
+    }
+}
+
+/// Normalize absolute paths before matching the macOS cleanup rules.
 fn norm(p: &str, os: Os) -> String {
     let mut s = p.replace('\\', "/");
     if os == Os::Mac {
         s = s.to_lowercase();
     }
-    let mut keep = 0; // leading parts `..` can't climb above: a drive, or a UNC server and share
-    let mut verbatim = false;
-    if os == Os::Windows {
-        s = s.to_lowercase();
-        if let Some(rest) = s.strip_prefix("//?/unc/") {
-            s = format!("//{rest}");
-            verbatim = true;
-        } else if let Some(rest) = s.strip_prefix("//?/") {
-            s = rest.to_string();
-            verbatim = true;
-        } else if let Some(rest) = s.strip_prefix("//./") {
-            s = rest.to_string();
-        }
-        keep = if s.starts_with("//") { 2 } else { usize::from(s.as_bytes().get(1) == Some(&b':')) };
-    }
-    let prefix = if keep == 2 {
-        "//"
-    } else if s.starts_with('/') {
-        "/"
-    } else {
-        ""
-    };
-    let mut parts: Vec<&str> = Vec::new();
+    let prefix = if s.starts_with('/') { "/" } else { "" };
+    let mut parts = Vec::new();
     for seg in s.split('/') {
         match seg {
             "" | "." => {}
-            ".." if parts.len() > keep => {
+            ".." if !parts.is_empty() && parts.last() != Some(&"..") => {
                 parts.pop();
             }
-            ".." if prefix.is_empty() && keep == 0 => parts.push(seg), // relative: leave it
-            ".." => {}
-            // Windows drops trailing dots and spaces from names ("C:\\Windows." is
-            // "C:\\Windows"), except in a \\?\ path
-            _ if os == Os::Windows && !verbatim => {
-                let t = seg.trim_end_matches(['.', ' ']);
-                if !t.is_empty() {
-                    parts.push(t);
-                }
-            }
+            ".." if !prefix.is_empty() => {}
             _ => parts.push(seg),
         }
     }
-    let mut out = format!("{prefix}{}", parts.join("/"));
-    if keep == 1 && parts.len() == 1 {
-        out.push('/'); // "c:" is "c:/"
-    }
-    out
+    format!("{prefix}{}", parts.join("/"))
 }
 
 fn is_under(path: &str, base: &str) -> bool {
@@ -120,112 +197,79 @@ impl Rules {
         let t = |v: &mut Vec<String>, items: &[&str]| v.extend(items.iter().map(|s| norm(s, os)));
         // a folder in the home folder, normalised like the paths it is compared with
         let under = |sub: &str| norm(&format!("{}/{sub}", h.as_deref().unwrap_or_default()), os);
-        match os {
-            Os::Mac | Os::Linux => {
-                t(
-                    &mut r.forbidden_trees,
-                    &[
-                        "/System",
-                        "/bin",
-                        "/sbin",
-                        "/etc",
-                        "/boot",
-                        "/dev",
-                        "/proc",
-                        "/sys",
-                        "/lib",
-                        "/lib32",
-                        "/lib64",
-                        "/libx32",
-                        "/private/etc",
-                        "/private/var/db",
-                        "/private/var/vm",
-                        "/private/var/root",
-                        "/usr/bin",
-                        "/usr/sbin",
-                        "/usr/lib",
-                        "/usr/libexec",
-                        "/usr/share",
-                        "/usr/include",
-                        "/Library/Apple",
-                        "/var/lib",
-                        "/var/db",
-                        "/var/vm",
-                        "/run",
-                        "/srv",
-                        "/root",
-                        "/efi",
-                        "/Library/Keychains",
-                        "/Library/Preferences/SystemConfiguration",
-                    ],
-                );
-                t(
-                    &mut r.forbidden_exact,
-                    &[
-                        "/",
-                        "/usr",
-                        "/usr/local",
-                        "/var",
-                        "/private",
-                        "/private/var",
-                        "/private/tmp",
-                        "/tmp",
-                        "/Applications",
-                        "/Library",
-                        "/Users",
-                        "/home",
-                        "/opt",
-                        "/Volumes",
-                        "/mnt",
-                        "/media",
-                        "/cores",
-                        "/snap",
-                        "/var/log",
-                        "/var/cache",
-                        "/nix",
-                    ],
-                );
-                t(&mut r.caution_trees, &["/Applications", "/Library", "/usr/local", "/opt", "/var", "/private", "/snap", "/nix"]);
-                if let Some(h) = &h {
-                    r.forbidden_exact.push(h.clone());
-                    for sub in ["Library", "Documents", "Desktop", "Pictures", "Music", "Movies", "Downloads", ".config", ".local", "Applications"] {
-                        r.forbidden_exact.push(under(sub));
-                    }
-                    for sub in [".ssh", ".gnupg", ".aws", ".kube", ".docker", "Library/Keychains", ".password-store", "Library/Mobile Documents"] {
-                        r.forbidden_trees.push(under(sub));
-                    }
-                    for sub in ["Library", ".config", ".local/share"] {
-                        r.caution_trees.push(under(sub));
-                    }
-                }
+        t(
+            &mut r.forbidden_trees,
+            &[
+                "/System",
+                "/bin",
+                "/sbin",
+                "/etc",
+                "/boot",
+                "/dev",
+                "/proc",
+                "/sys",
+                "/lib",
+                "/lib32",
+                "/lib64",
+                "/libx32",
+                "/private/etc",
+                "/private/var/db",
+                "/private/var/vm",
+                "/private/var/root",
+                "/usr/bin",
+                "/usr/sbin",
+                "/usr/lib",
+                "/usr/libexec",
+                "/usr/share",
+                "/usr/include",
+                "/Library/Apple",
+                "/var/lib",
+                "/var/db",
+                "/var/vm",
+                "/run",
+                "/srv",
+                "/root",
+                "/efi",
+                "/Library/Keychains",
+                "/Library/Preferences/SystemConfiguration",
+            ],
+        );
+        t(
+            &mut r.forbidden_exact,
+            &[
+                "/",
+                "/usr",
+                "/usr/local",
+                "/var",
+                "/private",
+                "/private/var",
+                "/private/tmp",
+                "/tmp",
+                "/Applications",
+                "/Library",
+                "/Users",
+                "/home",
+                "/opt",
+                "/Volumes",
+                "/mnt",
+                "/media",
+                "/cores",
+                "/snap",
+                "/var/log",
+                "/var/cache",
+                "/nix",
+            ],
+        );
+        t(&mut r.caution_trees, &["/Applications", "/Library", "/usr/local", "/opt", "/var", "/private", "/snap", "/nix"]);
+        if let Some(h) = &h {
+            r.forbidden_exact.push(h.clone());
+            for sub in ["Library", "Documents", "Desktop", "Pictures", "Music", "Movies", "Downloads", ".config", ".local", "Applications"] {
+                r.forbidden_exact.push(under(sub));
             }
-            Os::Windows => {
-                t(
-                    &mut r.forbidden_trees,
-                    &[
-                        "C:/Windows",
-                        "C:/Program Files/WindowsApps",
-                        "C:/System Volume Information",
-                        "C:/Recovery",
-                        "C:/Boot",
-                        "C:/pagefile.sys",
-                        "C:/hiberfil.sys",
-                        "C:/swapfile.sys",
-                        "C:/bootmgr",
-                        "C:/$Recycle.Bin",
-                        "C:/ProgramData/Microsoft",
-                    ],
-                );
-                t(&mut r.forbidden_exact, &["C:/", "C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData", "C:/Users", "C:/Users/Public"]);
-                t(&mut r.caution_trees, &["C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData"]);
-                if let Some(h) = &h {
-                    r.forbidden_exact.push(h.clone());
-                    for sub in ["AppData", "AppData/Local", "AppData/Roaming", "AppData/LocalLow", "Documents", "Desktop", "Downloads", "Pictures"] {
-                        r.forbidden_exact.push(under(sub));
-                    }
-                    r.forbidden_trees.push(under("NTUSER.DAT"));
-                    r.caution_trees.push(under("AppData"));
-                }
+            // Credential paths are protected at any depth by private_path.
+            r.forbidden_trees.push(under("Library/Mobile Documents"));
+            for sub in ["Library", ".config", ".local/share"] {
+                r.caution_trees.push(under(sub));
             }
         }
         r
@@ -234,9 +278,6 @@ impl Rules {
     pub fn current() -> Rules {
         let home = crate::settings::home_dir().map(|h| h.to_string_lossy().into_owned());
         let mut r = Rules::for_os(Os::current(), home.as_deref());
-        if r.os == Os::Windows {
-            r.add_windows_folders(|k| std::env::var(k).ok());
-        }
         // Never delete ourselves.
         if let Ok(exe) = std::env::current_exe() {
             r.forbidden_trees.push(norm(&exe.to_string_lossy(), r.os));
@@ -244,60 +285,23 @@ impl Rules {
         r
     }
 
-    /// Protects Windows' own folders where they really are (the system may not
-    /// be on C:), as given by the environment variables read by `var`.
-    fn add_windows_folders(&mut self, var: impl Fn(&str) -> Option<String>) {
-        let os = self.os;
-        let get = |k: &str| var(k).filter(|v| v.len() > 3).map(|v| norm(&v, os));
-        if let Some(w) = get("SystemRoot") {
-            self.forbidden_trees.push(w);
-        }
-        for k in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"] {
-            if let Some(f) = get(k) {
-                self.forbidden_exact.push(f.clone());
-                self.caution_trees.push(f);
-            }
-        }
-        if let Some(d) = var("SystemDrive").map(|v| norm(&v, os)).filter(|d| d.len() == 3 && d != "c:/") {
-            for f in [
-                "Users",
-                "Users/Public",
-                "Recovery",
-                "Boot",
-                "System Volume Information",
-                "$Recycle.Bin",
-                "pagefile.sys",
-                "hiberfil.sys",
-                "swapfile.sys",
-                "bootmgr",
-            ] {
-                let p = norm(&format!("{d}{f}"), os);
-                if f.starts_with("Users") {
-                    self.forbidden_exact.push(p);
-                } else {
-                    self.forbidden_trees.push(p);
-                }
-            }
-        }
-    }
-
     pub fn check(&self, path: &str) -> Verdict {
         let p = norm(path, self.os);
         if p.is_empty() {
             return Verdict::Forbidden("empty path".into());
         }
-        // Volume roots: "/", "C:/", "/Volumes/X", "/mnt/x", "/media/u/x".
+        if private_path(Path::new(path)) || private_path(Path::new(&p)) {
+            return Verdict::Forbidden(PRIVATE.into());
+        }
         let depth = p.trim_matches('/').split('/').filter(|s| !s.is_empty()).count();
-        if depth == 0 || (self.os == Os::Windows && p.len() <= 3) {
+        if depth == 0 {
             return Verdict::Forbidden("this is the root of a disk".into());
         }
-        if self.os != Os::Windows {
-            if (p.to_ascii_lowercase().starts_with("/volumes/") && depth == 2)
-                || (p.starts_with("/mnt/") && depth == 2)
-                || (p.starts_with("/media/") && depth <= 3)
-            {
-                return Verdict::Forbidden("this is a mounted volume".into());
-            }
+        if (p.to_ascii_lowercase().starts_with("/volumes/") && depth == 2)
+            || (p.starts_with("/mnt/") && depth == 2)
+            || (p.starts_with("/media/") && depth <= 3)
+        {
+            return Verdict::Forbidden("this is a mounted volume".into());
         }
         for f in &self.forbidden_trees {
             if is_under(&p, f) || contains(&p, f) {
@@ -327,6 +331,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sensitive_path_boundaries() {
+        for name in [
+            ".config/gcloud/access_tokens.db",
+            ".kube/config",
+            ".password-store/item",
+            "Library/Keychains/login.keychain-db",
+            "Library/Containers/com.apple.Safari/Data/item",
+            "Library/Application Support/BraveSoftware/Brave-Browser/Default/item",
+            "Library/Application Support/Microsoft Edge/Profile 2/item",
+            "Library/Application Support/Firefox/Profiles/test/item",
+            "Network/Cookies-journal",
+            "Cookies.sqlite-wal",
+            "Cookies.binarycookies",
+            "login data for account-shm",
+            "local state",
+            "LOGINS.JSON",
+            "Key4.db",
+            ".env.production",
+            "id_ed25519",
+        ] {
+            assert!(private_path(&Path::new("/Users/example").join(name)), "{name}");
+        }
+        for path in ["/Users/example/.ssh-backups/a", "/Users/example/Recipes/Cookies.png", "/Projects/Chrome/readme.md", "/Data/key4.db.txt"] {
+            assert!(!private_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
     fn unix_rules() {
         let r = Rules::for_os(Os::Mac, Some("/Users/me"));
         assert!(r.check("/").is_forbidden());
@@ -344,64 +376,6 @@ mod tests {
         assert_eq!(r.check("/Users/me/projects/node_modules"), Verdict::Ok);
         assert_eq!(r.check("/Users/me/Downloads/big.iso"), Verdict::Ok);
         assert!(r.check("/Users/me/Downloads").is_forbidden());
-    }
-
-    #[test]
-    fn windows_rules() {
-        let r = Rules::for_os(Os::Windows, Some("C:\\Users\\Me"));
-        assert!(r.check("C:\\").is_forbidden());
-        assert!(r.check("c:\\windows\\system32").is_forbidden());
-        assert!(r.check("C:\\Users\\Me").is_forbidden());
-        assert!(r.check("C:\\pagefile.sys").is_forbidden());
-        assert!(matches!(r.check("C:\\Program Files\\Foo"), Verdict::Caution(_)));
-        assert_eq!(r.check("C:\\Users\\Me\\Videos\\x.mp4"), Verdict::Ok);
-        assert_eq!(r.check("D:\\stuff"), Verdict::Ok);
-        // folders in the home folder, whatever the case
-        for p in ["C:\\Users\\Me\\Documents", "c:\\users\\me\\DESKTOP\\", "C:\\Users\\Me\\AppData\\Local", "C:\\Users\\Me\\NTUSER.DAT"] {
-            assert!(r.check(p).is_forbidden(), "{p}");
-        }
-        assert!(matches!(r.check("C:\\Users\\Me\\AppData\\Local\\Temp\\x"), Verdict::Caution(_)));
-        assert_eq!(r.check("C:\\Users\\Me\\Downloads\\setup.exe"), Verdict::Ok);
-        // other spellings of the same places
-        for p in [
-            "\\\\?\\C:\\Windows\\System32",
-            "\\\\.\\C:\\Windows",
-            "\\\\?\\C:\\",
-            "C:\\Temp\\..\\Windows\\System32",
-            "C:\\..\\..\\Windows",
-            "C:\\\\Windows\\.\\System32",
-            "\\\\?\\c:\\users\\me\\documents",
-        ] {
-            assert!(r.check(p).is_forbidden(), "{p}");
-        }
-        assert_eq!(r.check("\\\\?\\D:\\stuff\\old"), Verdict::Ok);
-        assert_eq!(norm("\\\\?\\UNC\\Server\\Share\\x\\..\\..\\..", Os::Windows), "//server/share");
-        assert_eq!(r.check("\\\\server\\share\\folder"), Verdict::Ok);
-        // Windows ignores trailing dots and spaces, except in \\?\ paths
-        assert!(r.check("C:\\Windows.\\System32").is_forbidden());
-        assert!(r.check("C:\\Users\\Me\\Documents. . ").is_forbidden());
-        assert_eq!(r.check("\\\\?\\C:\\Users\\Me\\Documents."), Verdict::Ok);
-    }
-
-    #[test]
-    fn windows_on_another_drive() {
-        let mut r = Rules::for_os(Os::Windows, Some("D:\\Users\\Me"));
-        let env = |k: &str| match k {
-            "SystemRoot" => Some("D:\\WINDOWS".to_string()),
-            "ProgramFiles" => Some("D:\\Program Files".to_string()),
-            "ProgramData" => Some("D:\\ProgramData".to_string()),
-            "SystemDrive" => Some("D:".to_string()),
-            _ => None,
-        };
-        r.add_windows_folders(env);
-        assert!(r.check("D:\\Windows\\System32\\drivers").is_forbidden());
-        assert!(r.check("D:\\Program Files").is_forbidden());
-        assert!(matches!(r.check("D:\\Program Files\\App"), Verdict::Caution(_)));
-        assert!(r.check("D:\\Users").is_forbidden());
-        assert!(r.check("D:\\pagefile.sys").is_forbidden());
-        assert!(r.check("D:\\Users\\Me\\Documents").is_forbidden());
-        assert_eq!(r.check("D:\\Users\\Me\\Videos\\x.mp4"), Verdict::Ok);
-        assert!(r.check("C:\\Windows").is_forbidden()); // the defaults stay
     }
 
     #[test]

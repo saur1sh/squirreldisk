@@ -264,7 +264,6 @@ struct Entry {
     size: u64,
     mtime: i64,
     nanos: i64,
-    linked: bool,
     dev: u64,
     ino: u64,
     clone: Option<u64>,
@@ -451,7 +450,7 @@ impl State {
             if !self.seen.insert((machine, f.dev, f.ino)) {
                 return None;
             }
-        } else if !self.seen_paths.insert((machine, path_key(&f.path, cfg!(windows) && machine == usize::MAX))) {
+        } else if !self.seen_paths.insert((machine, f.path.clone())) {
             return None;
         }
         let idx = self.entries.len();
@@ -462,7 +461,6 @@ impl State {
             size: f.size,
             mtime: f.mtime,
             nanos: f.nanos,
-            linked: f.nlink > 1,
             dev: f.dev,
             ino: f.ino,
             clone: f.clone,
@@ -561,14 +559,7 @@ impl State {
                 .map(|m| {
                     let e = &self.entries[*m];
                     let shares = e.clone.is_some_and(|c| clones.get(&(e.dev, c)).copied().unwrap_or(0) > 1);
-                    FoundFile {
-                        place: e.place,
-                        path: e.path.clone(),
-                        mtime: e.mtime,
-                        identity: (e.dev, e.ino),
-                        nanos: e.nanos,
-                        shares_data: shares || e.linked,
-                    }
+                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, identity: (e.dev, e.ino), nanos: e.nanos, shares_data: shares }
                 })
                 .collect();
             out.push(FoundGroup { key: (size.rotate_left(17)) ^ (min as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15), size, digest, files });
@@ -584,6 +575,9 @@ fn list_place(place: usize, spec: &Spec, min_size: u64, inner: &Arc<Inner>, tx: 
     let counters = &inner.counters[place];
     match spec {
         Spec::Local(root) => {
+            if crate::safety::private_path(root) {
+                return Err(crate::safety::PRIVATE.into());
+            }
             if !crate::storage::folder(root) {
                 return Err(crate::storage::SKIP.into());
             }
@@ -594,16 +588,6 @@ fn list_place(place: usize, spec: &Spec, min_size: u64, inner: &Arc<Inner>, tx: 
             walk::walk(root, min_size, crate::scan::local::thread_count(), &inner.cancel, counters, &emit);
             Ok(())
         }
-    }
-}
-
-/// What identifies a file when the system gives no inode (Windows): its
-/// path, with one kind of separator and no case (NTFS ignores case).
-fn path_key(path: &str, windows: bool) -> String {
-    if windows {
-        path.replace('/', "\\").to_lowercase()
-    } else {
-        path.to_string()
     }
 }
 
@@ -632,8 +616,55 @@ mod tests {
     }
 
     #[test]
+    fn private_files_never_enter_comparison() {
+        use std::fs;
+        let root = crate::storage::test_dir().join(format!("sqd-private-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let sample = vec![0x53; 131072];
+        for name in [
+            "ordinary/first.bin",
+            ".ssh/placeholder.bin",
+            ".AWS/placeholder.bin",
+            "Library/Application Support/Google/Chrome/Default/placeholder.bin",
+            "Library/Application Support/Firefox/Profiles/sample/placeholder.bin",
+            "Library/Safari/placeholder.bin",
+            "Library/Keychains/placeholder.bin",
+            "nested/Login Data-wal",
+            "nested/Network/Cookies",
+            "nested/logins.json",
+            "nested/.env.local",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &sample).unwrap();
+        }
+        fs::hard_link(root.join(".ssh/placeholder.bin"), root.join("ordinary/alias.bin")).unwrap();
+
+        let direct = Finder::start(vec![Spec::Local(root.join("Library/Application Support/Google/Chrome/Default"))], Options::default());
+        wait(&direct);
+        assert_eq!(direct.status().places[0].error.as_deref(), Some(crate::safety::PRIVATE));
+        assert_eq!(direct.status().read, 0);
+
+        for exact in [false, true] {
+            let finder = Finder::start(vec![Spec::Local(root.clone())], Options { exact, ..Options::default() });
+            wait(&finder);
+            let status = finder.status();
+            assert_eq!((status.files, status.read, status.errors), (1, 0, 0));
+        }
+        // Two independent ordinary files still qualify, including a similar folder name.
+        fs::create_dir(root.join(".ssh-backups")).unwrap();
+        fs::write(root.join(".ssh-backups/second.bin"), &sample).unwrap();
+        let finder = Finder::start(vec![Spec::Local(root.clone())], Options::default());
+        wait(&finder);
+        assert_eq!(finder.status().read, 2 * sample.len() as u64);
+        let matches = finder.changes_since(&mut 0).unwrap();
+        assert_eq!(matches[0].1[0].files.len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn finds_duplicates_across_places() {
-        let dir = std::env::temp_dir().join(format!("sqd-dupes-{}", std::process::id()));
+        let dir = crate::storage::test_dir().join(format!("sqd-dupes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["a/sub", "b", "c"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -649,7 +680,7 @@ mod tests {
         std::fs::write(dir.join("a/s1"), &small).unwrap();
         std::fs::write(dir.join("b/s2"), &small).unwrap();
         std::fs::write(dir.join("c/alone"), vec![1u8; 3000]).unwrap();
-        #[cfg(unix)]
+        std::fs::write(dir.join("c/s3"), &small).unwrap();
         std::fs::hard_link(dir.join("a/s1"), dir.join("c/hardlink")).unwrap();
         let specs = vec![Spec::Local(dir.join("a")), Spec::Local(dir.join("b")), Spec::Local(dir.join("c")), Spec::Local(dir.join("a/sub"))];
         let f = Finder::start(specs.clone(), Options { min_size: 1000, exact: false });
@@ -659,7 +690,8 @@ mod tests {
         groups.sort_by_key(|g| g.size);
         assert_eq!(groups.len(), 2, "{groups:#?}");
         assert_eq!(groups[0].size, 3000);
-        assert_eq!(groups[0].files.len(), 2, "hard link counted once");
+        assert_eq!(groups[0].files.len(), 2);
+        assert!(groups[0].files.iter().all(|f| f.path.ends_with("/s2") || f.path.ends_with("/s3")));
         assert_eq!(groups[1].size, 400_000);
         let names: Vec<&str> = groups[1].files.iter().map(|x| x.path.rsplit('/').next().unwrap()).collect();
         assert_eq!(names.len(), 3, "{names:?}");
@@ -675,11 +707,5 @@ mod tests {
         // nothing new since
         assert!(f.changes_since(&mut seen).is_none());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn windows_paths_are_one_file() {
-        assert_eq!(path_key("C:/Photos/a\\IMG.JPG", true), path_key("c:\\photos\\A\\img.jpg", true));
-        assert_ne!(path_key("/a/IMG.JPG", false), path_key("/a/img.jpg", false));
     }
 }

@@ -4,7 +4,11 @@ use crate::scan::platform::is_dataless;
 use std::ffi::{CStr, OsStr};
 use std::fs::{File, Metadata};
 use std::io;
-use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+};
 use std::path::{Component, Path, PathBuf};
 pub const SKIP: &str = "Choose a downloaded folder on a local disk. Network mounts, links and cloud placeholders are skipped.";
 
@@ -62,7 +66,6 @@ pub struct FileId {
 }
 impl FileId {
     pub fn of(md: &Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
         Self { dev: md.dev(), ino: md.ino(), mtime: md.mtime(), nanos: md.mtime_nsec() }
     }
 }
@@ -115,16 +118,45 @@ pub fn checked(p: &Path) -> io::Result<Metadata> {
 pub fn folder(p: &Path) -> bool {
     checked(p).is_ok_and(|m| m.is_dir())
 }
-pub fn open(p: &Path) -> io::Result<File> {
-    if !checked(p)?.is_file() {
-        return Err(io::Error::other(SKIP));
+/// Check both names and identity before a reader can access file contents.
+/// A second hard link could point into a protected directory outside the scan.
+pub fn readable_metadata(path: &Path) -> io::Result<Metadata> {
+    if crate::safety::private_path(path) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, crate::safety::PRIVATE));
     }
+    let md = checked(path)?;
+    if !md.is_file() || md.nlink() != 1 {
+        return Err(io::Error::other("Content comparison requires a regular file with a single link"));
+    }
+    Ok(md)
+}
+
+pub fn open(p: &Path) -> io::Result<File> {
+    let before = readable_metadata(p)?;
     let f = File::options().read(true).custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK).open(p)?;
     let md = f.metadata()?;
-    if !md.is_file() || is_dataless(&md) {
+    if !md.is_file() || md.nlink() != 1 || is_dataless(&md) || FileId::of(&before) != FileId::of(&md) {
         return Err(io::Error::other(SKIP));
     }
+    // Check the kernel's path too, including filesystem aliases and renames.
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes to the caller's buffer.
+    if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let name = CStr::from_bytes_until_nul(&buf).map_err(|_| io::ErrorKind::InvalidData)?;
+    let resolved = Path::new(OsStr::from_bytes(name.to_bytes()));
+    if !resolved.is_absolute() || crate::safety::private_path(resolved) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, crate::safety::PRIVATE));
+    }
     Ok(f)
+}
+
+/// macOS often gives tests a path under /var, a symlink to /private/var.
+/// Resolve only the system temporary root, before creating test entries.
+#[cfg(test)]
+pub fn test_dir() -> PathBuf {
+    std::env::temp_dir().canonicalize().expect("resolve the test directory")
 }
 
 #[cfg(test)]

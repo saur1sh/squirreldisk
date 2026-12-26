@@ -1,7 +1,7 @@
 //! Fast parallel listing of every file under a folder, with what is needed
 //! to find duplicates: size, modification time and identity on disk.
 
-use crate::scan::platform;
+use crate::{safety, scan::platform};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,7 +15,6 @@ pub struct Found {
     pub dev: u64,
     pub ino: u64,
     pub nanos: i64,
-    pub nlink: u32,
     /// APFS: id of the data shared with exact clones of this file.
     pub clone: Option<u64>,
 }
@@ -63,7 +62,7 @@ impl Default for Counters {
 /// for each regular file of at least `min_size` bytes. Stays on the device
 /// of `root` and never follows links.
 pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, counters: &Counters, emit: &(dyn Fn(Found) + Sync)) {
-    if !crate::storage::folder(root) {
+    if safety::private_path(root) || !crate::storage::folder(root) {
         counters.errors.fetch_add(1, Ordering::Relaxed);
         return;
     }
@@ -128,14 +127,17 @@ fn list(
         if let Ok(entries) = platform::list_bulk(dir) {
             use platform::RawKind;
             for e in entries {
+                if safety::private_entry(dir, &e.name) {
+                    continue;
+                }
                 match e.kind {
                     RawKind::Dir if !skip_dir(&e.name) && devices.contains(&e.dev) => subdirs.push(dir.join(&e.name)),
-                    RawKind::File if !e.dataless => {
+                    RawKind::File if !e.dataless && e.nlink == 1 => {
                         counters.files.fetch_add(1, Ordering::Relaxed);
                         counters.bytes.fetch_add(e.len, Ordering::Relaxed);
                         if e.len >= min_size.max(1) {
                             let path = dir.join(&e.name).to_string_lossy().into_owned();
-                            emit(Found { path, size: e.len, mtime: e.mtime, nanos: e.nanos, dev: e.dev, ino: e.ino, nlink: e.nlink, clone: e.clone });
+                            emit(Found { path, size: e.len, mtime: e.mtime, nanos: e.nanos, dev: e.dev, ino: e.ino, clone: e.clone });
                         }
                     }
                     _ => {}
@@ -149,14 +151,18 @@ fn list(
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
     for e in rd.flatten() {
-        let Ok(md) = boundary.check(&e.path()) else { continue };
         let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if safety::private_entry(dir, name) {
+            continue;
+        }
+        let Ok(md) = boundary.check(&e.path()) else { continue };
+        use std::os::unix::fs::MetadataExt;
         if md.is_dir() {
-            let same_dev = id_of(&md).is_some_and(|(d, _, _)| devices.contains(&d));
-            if same_dev && !skip_dir(&name.to_string_lossy()) {
+            if devices.contains(&md.dev()) && !skip_dir(name) {
                 subdirs.push(e.path());
             }
-        } else if md.is_file() {
+        } else if md.is_file() && md.nlink() == 1 {
             #[cfg(target_os = "macos")]
             if platform::is_dataless(&md) {
                 continue;
@@ -164,16 +170,14 @@ fn list(
             counters.files.fetch_add(1, Ordering::Relaxed);
             counters.bytes.fetch_add(md.len(), Ordering::Relaxed);
             if md.len() >= min_size.max(1) && e.path().to_str().is_some() {
-                let (dev, ino, nlink) = id_of(&md).unwrap_or((0, 0, 1));
                 let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
                 emit(Found {
                     path: e.path().to_string_lossy().into_owned(),
                     size: md.len(),
                     mtime,
                     nanos: std::os::unix::fs::MetadataExt::mtime_nsec(&md),
-                    dev,
-                    ino,
-                    nlink,
+                    dev: md.dev(),
+                    ino: md.ino(),
                     clone: None,
                 });
             }
@@ -182,24 +186,13 @@ fn list(
     true
 }
 
-#[cfg(unix)]
-fn id_of(md: &std::fs::Metadata) -> Option<(u64, u64, u32)> {
-    use std::os::unix::fs::MetadataExt;
-    Some((md.dev(), md.ino(), md.nlink() as u32))
-}
-
-#[cfg(not(unix))]
-fn id_of(_: &std::fs::Metadata) -> Option<(u64, u64, u32)> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn lists_files_with_sizes_and_times() {
-        let dir = std::env::temp_dir().join(format!("sqd-walk-{}", std::process::id()));
+        let dir = crate::storage::test_dir().join(format!("sqd-walk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("a/b")).unwrap();
         std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
