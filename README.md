@@ -25,7 +25,7 @@ SquirrelDisk Offline is an independent macOS fork of [SquirrelDisk](https://gith
 
 ## Install on macOS
 
-The 2.7.0 build runs on **Apple Silicon (arm64)**. Intel Macs are unsupported.
+The v2.7.0-offline.2 build runs on **Apple Silicon (arm64)**. Intel Macs are unsupported.
 
 1. Open [Releases](https://github.com/saur1sh/squirreldisk/releases) and download the **arm64 DMG** from the release assets. If a binary is unavailable, [build from source](BUILD.md).
 2. [Verify the download](#verify-the-download), then double-click the DMG in Finder.
@@ -39,10 +39,10 @@ The 2.7.0 build runs on **Apple Silicon (arm64)**. Intel Macs are unsupported.
 
 In Terminal, type `shasum -a 256 ` with a trailing space, drag the downloaded DMG into the window and press Return. Compare the result with the checksum for that exact release. If it differs, discard the download.
 
-The **v2.7.0-offline.1 arm64 DMG** (4.1 MB) has this SHA-256 checksum.
+The **v2.7.0-offline.2 arm64 DMG** (4.1 MB) has this SHA-256 checksum.
 
 ```text
-2ebd466ac8b07270e55fd6e52aaabc8da9d0bedc51743a29183668f92f189537
+d05a907837ed586877007c514403f6652d1bfe619ecea293ffec0d59a06f8d18
 ```
 
 ## Explore your disk
@@ -56,6 +56,8 @@ The chart shows allocated space. Small files may share a row. Hard links and APF
 ## Find duplicates and review cleanup
 
 **Find duplicates** compares files of at least 64 KiB across the folders you choose. Full file hashing is on by default. Optional sampling can group files that differ. Preview PNG, JPEG and GIF images, then select the copies you want to review. Leave at least one independent copy unchecked. The app compares each selected file byte for byte with a retained copy before moving it.
+
+The disk chart can include sizes for protected files. Duplicate searches skip recognized credential stores, browser profiles and files with multiple hard links. [See what gets skipped](PRIVACY.md#protected-files).
 
 **Free up space** suggests caches, logs and leftovers. You can also collect items directly from a chart. Nothing is preselected for removal.
 

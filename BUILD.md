@@ -4,7 +4,7 @@ Run these commands at the Git root containing `Cargo.toml`. The verified environ
 
 ## Offline rebuild on the build Mac
 
-This checkout has a populated, ignored Cargo home under `target`. Keep it if you need offline rebuilds. A full `cargo clean` can remove that cache. For a different populated cache, use its location instead.
+The original build Mac has a populated, ignored Cargo home under `target`. A fresh clone needs the cache setup described below. Keep it if you need offline rebuilds. A full `cargo clean` can remove that cache. For a different populated cache, use its location instead.
 
 ```sh
 export CARGO_HOME="$PWD/target/cargo-home"
@@ -34,6 +34,8 @@ lipo -archs "$app/Contents/MacOS/squirreldisk-offline"
 ```
 
 With no arguments, `scripts/bundle-macos.sh` creates `dist/SquirrelDisk Offline.app` and refuses to replace an existing bundle. The script copies the icon and license notices, then signs locally without a timestamp service. It never installs, submits or uploads the result.
+
+The local v2.7.0-offline.2 package uses `dist/v2.7.0-offline.2` as the second argument to preserve previous releases. The application reports the full version through `--version` and Settings. Finder uses numeric version 2.7.0 and build 2.7.2.
 
 ## Additional checks
 

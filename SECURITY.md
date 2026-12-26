@@ -15,6 +15,12 @@ The app calls the native macOS Trash API. A failed move reports an error and has
 - Traversal checks for links, unsupported mounts and dataless files. A move is refused for unreadable snapshots, special files and subtrees crossing devices. Use an ordinary downloaded folder when a location is skipped. There is no automatic request for Full Disk Access.
 - Duplicate hashes identify candidates. The operation requires an independently identified retained file outside the removal set, compares data bytes and rechecks both files. Another hard link to the same inode cannot serve as that independent copy. If a comparison fails, rescan.
 
+## Content checks in v2.7.0-offline.2
+
+Duplicate discovery filters protected entries during both bulk and fallback directory listing. Direct folder selection checks ancestor components. Before supplying a file to the hasher, preview decoder or byte comparator, the shared reader checks the path, requires a single link, validates the opened file against the initial device, inode and modification time, and checks the kernel-reported path. Failed checks stop the read. Cleanup checks protected paths throughout a selected subtree and validates the retained file separately.
+
+The [ScanRepo review and regression results](TEST_REPORT.md#scanrepo-review) explain the findings for the earlier commit and the additional content checks. The rules depend on recognizable names and locations. They cannot detect every file containing secrets.
+
 ## Remaining risks
 
 Byte equality covers the data stream. Names, extended attributes, resource forks, permissions and application references can differ. Deleting a duplicate path may still break a project. An independent inode on the same disk is vulnerable to the same disk failure.

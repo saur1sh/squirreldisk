@@ -1,10 +1,48 @@
 # SquirrelDisk Offline verification
 
+## v2.7.0-offline.2
+
+26 December 2026 · Apple Silicon · local code commit `69641e8` · branch `offline-macos`
+
+### ScanRepo review
+
+The [ScanRepo report](https://www.scanrepo.dev/scan/github/saur1sh/squirreldisk) reviewed `cd3373a` and returned 70/100 with 63 of 91 files covered. The findings referred to a Windows-only synthetic Chrome cache test, a protective list of paths forbidden for cleanup, and a reachability warning for two Rust modules declared by the application entry point. The cited lines did not demonstrate credential theft. The obsolete Windows cleanup rules and their tests have been removed. The new release keeps explicit protective path names and tests in source, so static tools may still flag those strings. The updated version has no fresh ScanRepo verdict.
+
+A separate check exposed an actual content-access issue. We placed identical 128 KiB test files in an ordinary folder, synthetic SSH and AWS folders and a synthetic Chrome profile. The same temporary harness invoked the default duplicate finder on both revisions.
+
+| Revision | Eligible files | Bytes read for hashing | Errors |
+| --- | ---: | ---: | ---: |
+| cd3373a | 4 | 524,288 | 0 |
+| 69641e8 | 1 | 0 | 0 |
+
+With only one eligible file, the finder had no candidate pair. The tracked regression tests also compare two eligible files and verify the expected bytes are read. See [protected files](PRIVACY.md#protected-files) for the scope and limits.
+
+### Verification results
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Tests | Passed | 50 default tests, plus both opt-in tests. The native Trash test moved an additional generated text file and left it in Trash. Test roots resolve the macOS temporary directory alias before creating fixtures. |
+| Sensitive data | Passed | Direct roots, nested paths, case variations, SQLite journals, hard-link aliases, protected parents, partial, sampled and full hashing, thumbnails, dimensions and both sides of duplicate verification. Eight focused tests passed again with `SQD_NO_BULK=1`. |
+| UI and metadata | Passed | The signed CLI reported all five synthetic PNGs, 348,160 allocated bytes. A separate native UI harness with networking denied rendered nine screens and found just the two ordinary copies, initially unmarked. The isolated test home held only nine preferences in settings.json. |
+| Runtime | Passed | LaunchServices opened the signed app with a fixture. 500 per-process lsof and pgrep samples in 117.2 seconds showed no IP sockets, listeners or children. The process quit with status 0. A separate network-denied run launched the GUI for 7.1 seconds and completed a CLI scan of 2 files, 139,264 allocated bytes. |
+| Toolchain | Passed | Locked offline arm64 build, rustfmt, Clippy with nine warnings per target, dependency tree and cargo-machete. Cached RustSec snapshot from 24 December, 1,691 advisories and 324 dependencies, zero audit findings. Cargo-deny passed with multiple-version warnings. |
+| Package | Passed | The 4.1 MB DMG passed checksum verification. Read-only mounting confirmed the Applications shortcut, an exact bundle comparison, arm64 architecture, strict ad-hoc signature validation and version `2.7.0-offline.2`. Numeric macOS version 2.7.0 and build 2.7.2. |
+| Coverage limits | Untested | Packet-level DNS attribution, direct Finder double-click, physical external drives, live network mounts and actual cloud providers. Sampling can miss brief attempts. The application runs without App Sandbox or notarization. |
+
+The local package is under `dist/v2.7.0-offline.2/`. SHA-256 digests for the verified files follow.
+
+```text
+d05a907837ed586877007c514403f6652d1bfe619ecea293ffec0d59a06f8d18  SquirrelDisk-Offline-v2.7.0-offline.2-arm64.dmg
+5d3def436dc366102ee8c03ceb765cbbaaf576ffbd498ca68e192403b5989194  SquirrelDisk Offline.app/Contents/MacOS/squirreldisk-offline
+```
+
+## Historical results for the original offline build
+
 26 December 2026 · Apple Silicon · macOS 27.3.1 · macOS SDK 27.3 · Rust and Cargo 1.101.0
 
 The executable was built from local commit `1e5b4f0` on `offline-macos` after comparison with `main` at `1f13a14`. Documentation follows in a separate commit. Tests used disposable fixtures. No original app data was migrated or cleared.
 
-## Delivered build
+### Delivered build
 
 | Check | Result | Evidence |
 | --- | --- | --- |
@@ -19,7 +57,7 @@ SHA-256 of `Contents/MacOS/squirreldisk-offline`
 7bba7321e0d91873da1a03a2df8d9e9320b3c9cad1ccfd37f4b688591a8bca5a
 ```
 
-## Runtime privacy and access
+### Runtime privacy and access
 
 | Check | Result | Evidence |
 | --- | --- | --- |
@@ -33,7 +71,7 @@ SHA-256 of `Contents/MacOS/squirreldisk-offline`
 | App Sandbox trial | Failed for unrestricted scanning | A separate experimental copy with App Sandbox and user-selected read/write access, without network entitlements, returned 0 files and 1 denial for an ungranted fixture. The delivered app preserves normal local access without App Sandbox. No OS-enforced runtime network block is claimed. |
 | Sandbox grants and hardware | Untested | Interactive folder grants, full disk visibility, external media and Trash together in the experimental sandbox were not validated. Physical external disks, live network shares and real cloud-only providers were unavailable for end-to-end tests. |
 
-## Scanning and cleanup
+### Scanning and cleanup
 
 | Check | Result | Evidence |
 | --- | --- | --- |
@@ -44,7 +82,7 @@ SHA-256 of `Contents/MacOS/squirreldisk-offline`
 | Native Trash | Passed | Opt-in integration test moved one generated `SquirrelDisk-Offline-test-<pid>.txt` using NSFileManager. The item was left in the Mac's Trash. No personal files were moved and Trash was never emptied. |
 | Image preview | Passed | A small preview initially upscaled unnecessarily. After correction the regression test passed. The UI harness also rendered a 1024 × 1024 PNG. |
 
-## Toolchain and dependency review
+### Toolchain and dependency review
 
 - **Failed on baseline** — 65 passed, 6 ignored and the original IPC socket test failed with permission denied in the restricted runner. The offline fork removes that service. The network-enabled upstream GUI was never launched against personal data.
 - **Passed on fork** — `cargo fmt --all -- --check`, locked offline arm64 release build, target dependency tree and cargo-machete. Clippy completed with 10 application warnings and 11 including tests, mainly style and complexity suggestions.

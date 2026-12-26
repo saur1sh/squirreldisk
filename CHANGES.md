@@ -1,6 +1,15 @@
 # Changes from SquirrelDisk 2.7.0
 
-This is a private macOS modification of Adileo Barone's SquirrelDisk, based on the local checkout at `1f13a14`. Work began on 26 December 2026 on `offline-macos`. The original AGPL-3.0-only license and Inter font notice are included.
+This is an independent macOS modification of Adileo Barone's SquirrelDisk, based on the local checkout at `1f13a14`. Work began on 26 December 2026 on `offline-macos`. The original AGPL-3.0-only license and Inter font notice are included.
+
+## v2.7.0-offline.2
+
+- Exclude recognized credential paths, browser profiles, cookie and login databases and SQLite sidecars from duplicate searches, image previews and byte comparisons. Protected descendants block cleanup of their parent.
+- Skip files with multiple hard links during content comparisons. Disk usage scans continue to count shared storage.
+- Explain protected folder selections in the duplicate finder. Remove obsolete Windows cleanup definitions, path handling and tests from the macOS fork.
+- Add tests for protected paths, hard links, both directory readers and preview behavior. Resolve the macOS temporary folder alias in the test setup.
+
+## Original offline fork
 
 | Area | Change |
 | --- | --- |
