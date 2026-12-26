@@ -7,7 +7,6 @@
   "Choose a folder to scan": "스캔할 폴더 선택",
   "drop a folder anywhere to scan it · Esc goes back": "아무 곳에나 폴더를 드롭하여 스캔 · Esc로 돌아가기",
   "startup disk": "시동 디스크",
-  "removable": "이동식",
   "volume": "볼륨",
   "scanning · {percent}% · {files} files": "스캔 중 · {percent}% · 파일 {files}개",
   "scanning · {files} files": "스캔 중 · 파일 {files}개",

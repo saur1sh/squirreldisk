@@ -7,7 +7,6 @@
   "Choose a folder to scan": "Wybierz folder do skanowania",
   "drop a folder anywhere to scan it · Esc goes back": "upuść folder w dowolnym miejscu, aby go przeskanować · Esc wraca",
   "startup disk": "dysk startowy",
-  "removable": "wymienny",
   "volume": "wolumin",
   "scanning · {percent}% · {files} files": "skanowanie · {percent}% · plików: {files}",
   "scanning · {files} files": "skanowanie · plików: {files}",

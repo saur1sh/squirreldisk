@@ -48,7 +48,8 @@ pub fn field(s: &[libc::c_char]) -> &OsStr {
     OsStr::from_bytes(CStr::from_bytes_until_nul(b).map_or(&[][..], CStr::to_bytes))
 }
 pub fn disk(m: &libc::statfs) -> bool {
-    m.f_flags & libc::MNT_LOCAL as u32 != 0 && field(&m.f_mntfromname).as_bytes().starts_with(b"/dev/disk")
+    m.f_flags & libc::MNT_LOCAL as u32 != 0
+        && field(&m.f_mntfromname).as_bytes().strip_prefix(b"/dev/disk").is_some_and(|s| s.first().is_some_and(u8::is_ascii_digit))
 }
 
 /// Identity and modification time captured at listing, before a review opens.
@@ -124,4 +125,34 @@ pub fn open(p: &Path) -> io::Result<File> {
         return Err(io::Error::other(SKIP));
     }
     Ok(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn remote_mount_aliases_are_rejected_before_lookup() {
+        configure().unwrap();
+        let b = Boundary { excluded: vec!["/volumes/share".into(), "/users/me/nested".into()] };
+        for p in [
+            "/Volumes/Share",
+            "/Volumes/share/data",
+            "/System/Volumes/Data/Volumes/SHARE/folder",
+            "/Users/me/nested/entry",
+            "/Users/me/../folder",
+            "relative",
+        ] {
+            assert!(!b.permits(p.as_ref()));
+        }
+        assert!(b.permits("/Volumes/Share2".as_ref()));
+        assert!(folder(Path::new("/")));
+        assert!(!folder(Path::new("/dev")));
+        let mut mount: libc::statfs = unsafe { std::mem::zeroed() };
+        for (dst, byte) in mount.f_mntfromname.iter_mut().zip(b"/dev/disk99") {
+            *dst = *byte as i8;
+        }
+        assert!(!disk(&mount));
+        mount.f_flags = libc::MNT_LOCAL as u32;
+        assert!(disk(&mount));
+    }
 }

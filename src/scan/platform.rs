@@ -270,9 +270,13 @@ pub const SF_DATALESS: u32 = 0x4000_0000;
 
 /// macOS: is this a cloud placeholder (dataless file or folder)?
 #[cfg(target_os = "macos")]
+pub fn placeholder(flags: u32) -> bool {
+    flags & SF_DATALESS != 0
+}
+
 pub fn is_dataless(md: &Metadata) -> bool {
     use std::os::darwin::fs::MetadataExt;
-    md.st_flags() & SF_DATALESS != 0
+    placeholder(md.st_flags())
 }
 
 /// One entry returned by the fast bulk directory lister.
@@ -460,7 +464,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
             // Cloud placeholders (iCloud, Dropbox, Google Drive, OneDrive via
             // File Provider): contents live online, nothing to count, and
             // listing a dataless folder could trigger a download.
-            let dataless = bsd_flags & SF_DATALESS != 0;
+            let dataless = placeholder(bsd_flags);
             if dataless {
                 alloc = 0;
             }

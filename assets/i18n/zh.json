@@ -7,7 +7,6 @@
   "Choose a folder to scan": "选择要扫描的文件夹",
   "drop a folder anywhere to scan it · Esc goes back": "将文件夹拖到任意位置即可扫描 · 按 Esc 返回",
   "startup disk": "启动磁盘",
-  "removable": "可移动",
   "volume": "宗卷",
   "scanning · {percent}% · {files} files": "正在扫描 · {percent}% · {files} 个文件",
   "scanning · {files} files": "正在扫描 · {files} 个文件",

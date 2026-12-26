@@ -146,6 +146,9 @@ fn is_cloud_placeholder_dir(md: &std::fs::Metadata) -> bool {
 }
 
 fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(String, u64, FileId)>, nfiles: &mut u64, bytes: &mut u64) -> bool {
+    if !crate::storage::folder(path) {
+        return false;
+    }
     let Ok(rd) = std::fs::read_dir(path) else { return false };
     for entry in rd {
         let Ok(entry) = entry else {
@@ -355,6 +358,10 @@ pub fn start(root: PathBuf, display_name: String) -> ScanHandle {
             p.set_status("Scanning");
             let started = std::time::Instant::now();
             run(t.clone(), &root, p.clone(), limits, thread_count());
+            if t.read().unwrap().get(0).denied() {
+                p.fail("Cannot read this folder. Choose a local folder you can access.");
+                return;
+            }
             if !p.cancelled() && volume_root {
                 if let Some((total, avail)) = space {
                     // Whatever the volume reports as used but we could not see.

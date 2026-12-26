@@ -335,6 +335,18 @@ y+=wrapped(ui,Pos2::new(x0,y),w,"The full license is included in Contents/Resour
             }
         }
         let changed = serde_json::to_string(&s).ok() != serde_json::to_string(&self.settings).ok();
+        if s.watch_fs && !self.settings.watch_fs {
+            for session in &mut self.sessions {
+                if session.was_done
+                    && !session.progress.cancelled()
+                    && session.source().is_local()
+                    && session.progress.error.lock().unwrap().is_none()
+                {
+                    let root = session.tree.read().unwrap().root_path.clone();
+                    session.watch = crate::watch::FsWatch::new(root.as_ref());
+                }
+            }
+        }
         self.settings = s;
         if changed {
             self.settings.save();
@@ -475,6 +487,9 @@ y+=wrapped(ui,Pos2::new(x0,y),w,"The full license is included in Contents/Resour
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         if close {
             if let Some(si) = session {
+                if let Some(c) = self.cleanup.as_mut() {
+                    c.reset();
+                }
                 let s = self.sessions.get_mut(si)?;
                 let mut t = s.tree.write().unwrap();
                 for id in job.completed.lock().unwrap().drain(..) {

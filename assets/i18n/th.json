@@ -7,7 +7,6 @@
   "Choose a folder to scan": "เลือกโฟลเดอร์ที่จะสแกน",
   "drop a folder anywhere to scan it · Esc goes back": "วางโฟลเดอร์ที่ใดก็ได้เพื่อสแกน · Esc เพื่อย้อนกลับ",
   "startup disk": "ดิสก์เริ่มต้นระบบ",
-  "removable": "ถอดได้",
   "volume": "วอลุ่ม",
   "scanning · {percent}% · {files} files": "กำลังสแกน · {percent}% · {files} ไฟล์",
   "scanning · {files} files": "กำลังสแกน · {files} ไฟล์",

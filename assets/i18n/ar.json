@@ -7,7 +7,6 @@
   "Choose a folder to scan": "اختر مجلدًا لفحصه",
   "drop a folder anywhere to scan it · Esc goes back": "أفلت مجلدًا في أي مكان لفحصه · Esc للرجوع",
   "startup disk": "قرص بدء التشغيل",
-  "removable": "قابل للإزالة",
   "volume": "وحدة تخزين",
   "scanning · {percent}% · {files} files": "جارٍ الفحص · {percent}% · {files} ملف",
   "scanning · {files} files": "جارٍ الفحص · {files} ملف",

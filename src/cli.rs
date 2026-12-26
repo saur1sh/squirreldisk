@@ -1,4 +1,4 @@
-//! Command line: `squirreldisk-offline scan <folder>` prints what uses the space,
+//! Local reports for the bundled executable.
 
 use crate::scan::local;
 use crate::tree::{fmt_count, fmt_size, Kind, Tree};

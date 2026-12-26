@@ -118,6 +118,10 @@ pub struct CleanupUi {
 }
 
 impl CleanupUi {
+    pub(super) fn reset(&mut self) {
+        self.picked.clear();
+        self.scroll = 0.0;
+    }
     fn is_picked(&self, h: &Hit) -> bool {
         self.picked.get(&h.node).copied().unwrap_or(false)
     }
@@ -153,6 +157,7 @@ const ROW_H: f32 = 42.0;
 impl App {
     pub fn open_cleanup(&mut self) {
         let c = self.cleanup.get_or_insert_with(CleanupUi::default);
+        c.reset();
         // the disk open on screen, unless one was already picked here
         if c.target.is_none() {
             if let Screen::Session(i) = self.screen {
@@ -565,5 +570,14 @@ impl App {
             self.sfx(Sfx::Blip);
         }
         reveal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_default_selection() {
+        assert!(!CleanupUi::default().is_picked(&Hit { node: 42, rule: 0, what: What::Cache }));
     }
 }

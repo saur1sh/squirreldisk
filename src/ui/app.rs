@@ -621,6 +621,7 @@ impl App {
         // on the cleanup screen, what is picked is what to clean
         if self.screen == Screen::Cleanup {
             if let Some(c) = self.cleanup.as_mut() {
+                c.reset();
                 c.target = Some(target.clone());
             }
             if self.sessions.iter().any(|s| s.target.same_place(&target)) {
@@ -640,6 +641,11 @@ impl App {
                     self.screen = Screen::Session(i);
                 }
                 return;
+            }
+            if let Some(cleanup) = self.cleanup.as_mut() {
+                if cleanup.target.as_ref().is_some_and(|t| t.same_place(&target)) {
+                    cleanup.reset();
+                }
             }
             self.sessions[i] = Session::new(target);
             if !stay {
@@ -696,7 +702,9 @@ impl App {
             // scan finished?
             if !s.was_done && s.progress.is_done() {
                 s.was_done = true;
-                if let Some(e) = s.progress.error.lock().unwrap().clone() {
+                if s.progress.cancelled() {
+                    toasts.push(("Scan stopped. Results may be incomplete.".into(), self.theme.warn));
+                } else if let Some(e) = s.progress.error.lock().unwrap().clone() {
                     if e != "cancelled" {
                         toasts.push((format!("{}: {e}", s.title), self.theme.danger));
                         sounds.push(Sfx::Error);
@@ -708,9 +716,12 @@ impl App {
                     if skipped > 0 {
                         toasts.push((format!("{skipped} entries skipped · Limited access or unavailable files"), self.theme.warn));
                     }
-                    if watch_enabled && !s.progress.cancelled() && s.source().is_local() {
+                    if watch_enabled && s.source().is_local() {
                         let root = s.tree.read().unwrap().root_path.clone();
                         s.watch = FsWatch::new(std::path::Path::new(&root));
+                        if s.watch.is_none() {
+                            toasts.push(("Live updates unavailable. Use ⌘R to rescan.".into(), self.theme.warn));
+                        }
                     }
                 }
             }
@@ -746,7 +757,12 @@ impl App {
             let busy = s.delete.as_ref().is_some_and(|d| !d.finished.load(Ordering::Relaxed))
                 || s.refreshing.load(Ordering::Relaxed)
                 || s.expanding.load(Ordering::Relaxed);
-            let settled = s.was_done && s.progress.error.lock().unwrap().is_none() && s.source().is_local() && !scan::demo::enabled() && !busy;
+            let settled = s.was_done
+                && !s.progress.cancelled()
+                && s.progress.error.lock().unwrap().is_none()
+                && s.source().is_local()
+                && !scan::demo::enabled()
+                && !busy;
             s.junk.poll(&s.tree, settled, ctx);
             // deletion progress
             if let Some(d) = &s.delete {
@@ -849,9 +865,8 @@ impl eframe::App for App {
         if let Some(snd) = self.sounds.as_mut() {
             snd.tick();
         }
-        if self.volumes_at.elapsed() > Duration::from_secs(5) && self.screen == Screen::Home {
-            self.volumes = disks::list();
-            self.volumes_at = Instant::now();
+        if self.screen == Screen::Home {
+            disks::refresh(&mut self.volumes, &mut self.volumes_at, now);
         }
 
         // dropped folders → scan
@@ -1011,5 +1026,69 @@ mod tests {
                 assert!(shift.abs() < 0.5, "{}: {shift}", l.code);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::*;
+    use crate::ui::{sunburst, treemap};
+    use std::fs;
+    #[test]
+    fn layouts_drilldown_and_cancellation() {
+        let root = std::env::temp_dir().join(format!("sqd-layouts-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("folder")).unwrap();
+        let file = root.join("folder/data");
+        fs::write(&file, vec![8; 160_000]).unwrap();
+        fs::hard_link(&file, root.join("folder/hardlink")).unwrap();
+        let mut session = Session::new(Target::Folder(root.clone()));
+        let start = Instant::now();
+        while session.is_scanning() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let theme = theme::by_name("Hazelnut");
+        let area = Rect::from_min_max(Pos2::ZERO, Pos2::new(620.0, 620.0));
+        let geo = sunburst::Geometry::new(area.center(), 300.0, 6);
+        let folder = {
+            use std::os::unix::fs::MetadataExt;
+            let t = session.tree.read().unwrap();
+            assert_eq!(t.get(0).size, file.metadata().unwrap().blocks() * 512);
+            t.find_child(0, "folder").unwrap()
+        };
+        session.navigate(View::node(folder));
+        assert!(session.go_back() && session.go_forward());
+        {
+            let t = session.tree.read().unwrap();
+            let segments = sunburst::layout(&t, session.view, &geo, 6, &theme, 0);
+            let tiles = treemap::layout(&t, session.view, area, 6, &theme, 0);
+            assert!(segments.iter().any(|s| s.node != folder && s.size > 0));
+            assert!(tiles.iter().any(|tile| tile.node != folder && tile.size > 0));
+        }
+        assert!(session.go_up());
+        let p = Arc::new(Progress::default());
+        p.cancel.store(true, Ordering::Relaxed);
+        let empty = scan::local::scan_blocking(&root, Default::default(), p);
+        assert_eq!(empty.get(0).files, 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn live_change_updates_tree() {
+        let root = std::env::temp_dir().join(format!("sqd-live-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let tree = Arc::new(std::sync::RwLock::new(scan::local::scan_blocking(&root, Default::default(), Arc::default())));
+        let watch = FsWatch::new(&root).expect("FSEvents registration");
+        let file = root.join("changed");
+        fs::write(&file, vec![9; 140_000]).unwrap();
+        let start = Instant::now();
+        while tree.read().unwrap().find_child(0, "changed").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(8));
+            let event = watch.rx.recv_timeout(Duration::from_secs(6)).expect("FSEvents delivery");
+            apply_fs_changes(&tree, vec![event]);
+        }
+        drop(watch);
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -7,7 +7,6 @@
   "Choose a folder to scan": "Choisissez un dossier à analyser",
   "drop a folder anywhere to scan it · Esc goes back": "déposez un dossier n'importe où pour l'analyser · Échap pour revenir",
   "startup disk": "disque de démarrage",
-  "removable": "amovible",
   "volume": "volume",
   "scanning · {percent}% · {files} files": "analyse · {percent} % · {files} fichiers",
   "scanning · {files} files": "analyse · {files} fichiers",

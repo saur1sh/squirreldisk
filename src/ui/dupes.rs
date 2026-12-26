@@ -199,6 +199,7 @@ impl DupesUi {
     pub fn start(&mut self) {
         self.appeared.clear();
         self.thumbs = Thumbs::default();
+        self.gone.clear();
         self.meta = Default::default();
         self.meta_asked.clear();
         self.selected = None;
@@ -672,7 +673,8 @@ fn thumb_worker(q: Arc<ThumbQueue>) {
 }
 
 fn thumbnail(path: &str) -> Option<egui::ColorImage> {
-    let img = reader(path)?.decode().ok()?.thumbnail(480, 480).to_rgba8();
+    let decoded = reader(path)?.decode().ok()?;
+    let img = if decoded.width().max(decoded.height()) > 480 { decoded.thumbnail(480, 480) } else { decoded }.into_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
 }
 
@@ -1094,12 +1096,14 @@ impl App {
             match &items[k].3 {
                 Pick::Folder => {
                     for p in rfd::FileDialog::new().set_title(tr("Choose folders to compare")).pick_folders().unwrap_or_default() {
-                        d.add_place(place_for(&Target::Folder(p)));
+                        if crate::storage::folder(&p) {
+                            d.add_place(place_for(&Target::Folder(p)));
+                        } else {
+                            self.toasts.push(crate::storage::SKIP.into(), theme.warn);
+                        }
                     }
                 }
                 Pick::Volume(v) => d.add_place(place_for(&Target::Volume(v.clone()))),
-                // the usual dialogs: what they open comes back through
-                // `start_session`, which adds it here (see `App::start_session`)
             }
             self.sfx(Sfx::Blip);
         } else if clicked_out {
@@ -2281,5 +2285,22 @@ mod tests {
         // shown with its whole path
         assert_eq!(DupesUi::shown(&d.groups[gi].copies[2], "IMG_1.HEIC"), "/p/Backup");
         assert_eq!(DupesUi::shown(&d.groups[gi].copies[2], "other.HEIC"), "/p/Backup/IMG_1.HEIC");
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn in_memory_preview_rejects_links() {
+        let dir = std::env::temp_dir().join(format!("sqd-preview-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("a.png");
+        let link = dir.join("b.png");
+        std::fs::write(&path, include_bytes!("../../assets/icon/icon-64.png")).unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(super::thumbnail(path.to_str().unwrap()).unwrap().size, [64, 64]);
+        assert!(super::thumbnail(link.to_str().unwrap()).is_none());
+        assert_eq!(dir.read_dir().unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

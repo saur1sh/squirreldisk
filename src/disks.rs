@@ -26,6 +26,13 @@ impl Volume {
     }
 }
 
+pub fn refresh(volumes: &mut Vec<Volume>, last: &mut std::time::Instant, now: std::time::Instant) {
+    if now.saturating_duration_since(*last) > std::time::Duration::from_secs(5) {
+        *volumes = list();
+        *last = now;
+    }
+}
+
 pub fn list() -> Vec<Volume> {
     if crate::scan::demo::enabled() {
         return crate::scan::demo::volumes()
@@ -63,4 +70,27 @@ pub fn list() -> Vec<Volume> {
     }
     out.sort_by_key(|v| (!v.is_boot, v.removable, v.mount.clone()));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn home_refresh_across_an_hour() {
+        let mut disks = Vec::new();
+        let start = std::time::Instant::now();
+        let mut last = start;
+        for seconds in [4, 6, 3599, 3600, 3601, 3606, 7200] {
+            refresh(&mut disks, &mut last, start + std::time::Duration::from_secs(seconds));
+            if seconds < 5 {
+                assert!(disks.is_empty())
+            } else {
+                assert!(disks.iter().any(|d| d.is_boot));
+                assert!(disks.iter().all(|d| crate::storage::folder(d.mount.as_ref())));
+            }
+        }
+        assert_eq!(last.duration_since(start).as_secs(), 7200);
+        assert!(crate::scan::platform::placeholder(0x40000000));
+        assert!(!crate::scan::platform::placeholder(0x20));
+    }
 }

@@ -144,6 +144,9 @@ fn list(
             return true;
         }
     }
+    if !crate::storage::folder(dir) {
+        return false;
+    }
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
     for e in rd.flatten() {
         let Ok(md) = boundary.check(&e.path()) else { continue };

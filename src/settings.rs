@@ -89,3 +89,15 @@ impl Settings {
         std::fs::rename(tmp, dir.join("settings.json"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preferences_are_allowlisted() {
+        let value = serde_json::to_value(Settings::default()).unwrap();
+        let mut keys: Vec<_> = value.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["chart_style", "cleanup_stripes", "language", "rings", "shader_fx", "sound", "theme", "volume", "watch_fs"]);
+    }
+}

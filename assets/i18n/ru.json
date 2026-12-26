@@ -7,7 +7,6 @@
   "Choose a folder to scan": "Выберите папку для сканирования",
   "drop a folder anywhere to scan it · Esc goes back": "перетащите папку куда угодно для сканирования · Esc — назад",
   "startup disk": "загрузочный диск",
-  "removable": "съёмный",
   "volume": "том",
   "scanning · {percent}% · {files} files": "сканирование · {percent}% · файлов: {files}",
   "scanning · {files} files": "сканирование · файлов: {files}",

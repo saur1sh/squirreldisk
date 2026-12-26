@@ -235,3 +235,139 @@ fn trash(path: &Path) -> io::Result<()> {
     let url = NSURL::fileURLWithPath(&name);
     NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| io::Error::other(e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        scan::{local, ScanLimits},
+        storage::FileId,
+    };
+    use std::{fs, os::unix::fs::symlink};
+    fn fixture(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("sqd-offline-{tag}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+    fn selection(path: &Path) -> Selection {
+        let m = path.symlink_metadata().unwrap();
+        Selection::Nodes(vec![(1, path.to_str().unwrap().into(), m.is_dir(), m.len(), FileId::of(&m))])
+    }
+    fn review(s: Selection) -> Review {
+        Review::prepare(s, &AtomicBool::new(false))
+    }
+    fn batch(path: &Path, keeper: &Path) -> Selection {
+        let target = |p: &Path| {
+            let m = p.metadata().unwrap();
+            remove::Target { path: p.to_str().unwrap().into(), identity: (m.dev(), m.ino()), mtime: (m.mtime(), m.mtime_nsec()), frees: true }
+        };
+        Selection::Duplicates(vec![remove::Batch { size: path.metadata().unwrap().len(), remove: vec![target(path)], keep: vec![target(keeper)] }])
+    }
+    fn blocked(approved: Approved) {
+        let progress = DeleteProgress::default();
+        approved.run(&progress, |_| panic!("unexpected move"));
+        assert_eq!(progress.errors.lock().unwrap().len(), 1);
+    }
+    #[test]
+    fn gates_and_trash_failure() {
+        let dir = fixture("gates");
+        let p = dir.join("example");
+        fs::write(&p, b"example").unwrap();
+        assert!(review(Selection::Nodes(vec![])).confirm(true, true).is_none());
+        assert!(review(selection(&p)).confirm(false, true).is_none());
+        assert!(review(selection(&p)).confirm(true, false).is_none());
+        let job = DeleteProgress::default();
+        job.cancel.store(true, Ordering::Relaxed);
+        review(selection(&p)).confirm(true, true).unwrap().run(&job, |_| panic!("cancelled"));
+        assert_eq!(job.done.load(Ordering::Relaxed), 0);
+        let job = DeleteProgress::default();
+        review(selection(&p)).confirm(true, true).unwrap().run(&job, |_| Err(io::Error::other("Trash unavailable")));
+        assert_eq!(job.errors.lock().unwrap().len(), 1);
+        assert_eq!(fs::read(&p).unwrap(), b"example");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn protected_descendants_and_links() {
+        let dir = fixture("protect");
+        let rules = Rules::for_os(crate::safety::Os::Mac, Some("/Users/test"));
+        for name in [".ssh", ".gnupg", ".aws", ".kube", ".docker", "Library/Keychains"] {
+            assert!(rules.check(&format!("/Users/test/{name}/secret").to_uppercase()).is_forbidden());
+            let private = dir.join(name);
+            fs::create_dir_all(&private).unwrap();
+            assert_eq!(review(selection(&private)).count(), 0);
+            assert_eq!(review(selection(&dir)).count(), 0);
+            fs::remove_dir(&private).unwrap();
+        }
+        let library = dir.join("photos.photoslibrary");
+        fs::create_dir(&library).unwrap();
+        assert_eq!(review(selection(&dir)).count(), 0);
+        let link = dir.join("alias");
+        symlink(&library, &link).unwrap();
+        assert_eq!(review(selection(&link)).count(), 0);
+        assert!(!storage::folder(&link));
+        assert!(!storage::folder(&link.join("child")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scan_identity_and_changed_descendants() {
+        let dir = fixture("identity");
+        let p = dir.join("sample");
+        fs::write(&p, vec![1; 150_000]).unwrap();
+        let t = local::scan_blocking(&dir, ScanLimits::default(), Arc::default());
+        let id = t.find_child(t.root, "sample").unwrap();
+        let selected = || Selection::Nodes(vec![(id, t.path(id), false, t.get(id).size, t.get(id).file_id)]);
+        let before = review(selected()).confirm(true, true).unwrap();
+        fs::rename(&p, dir.join("old")).unwrap();
+        fs::write(&p, vec![1; 150_000]).unwrap();
+        assert_eq!(review(selected()).count(), 0);
+        blocked(before);
+        let approved = review(selection(&dir)).confirm(true, true).unwrap();
+        fs::write(&p, b"modified").unwrap();
+        blocked(approved);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sampled_matches_cannot_authorize_removal() {
+        use crate::dupes::hash::{file, Kind};
+        let dir = fixture("sample");
+        let a = dir.join("a");
+        let b = dir.join("b");
+        let mut data = vec![1; 6 << 20];
+        fs::write(&a, &data).unwrap();
+        data[100_000] = 2;
+        fs::write(&b, &data).unwrap();
+        let hash = |p: &Path| file(p, Kind::Sample, data.len() as u64, &AtomicBool::default(), &AtomicU64::default()).unwrap();
+        assert_eq!(hash(&a), hash(&b));
+        blocked(review(batch(&a, &b)).confirm(true, true).unwrap());
+        fs::write(&a, &data).unwrap();
+        let progress = DeleteProgress::default();
+        review(batch(&a, &b)).confirm(true, true).unwrap().run(&progress, |p| {
+            assert_eq!(p, a);
+            fs::rename(p, dir.join("mock-trash"))
+        });
+        assert_eq!(progress.removed.lock().unwrap().len(), 1);
+        assert!(b.is_file());
+        fs::hard_link(&b, &a).unwrap();
+        assert_eq!(review(batch(&a, &b)).count(), 0);
+        fs::remove_file(&a).unwrap();
+        fs::write(&a, &data).unwrap();
+        let approved = review(batch(&a, &b)).confirm(true, true).unwrap();
+        fs::remove_file(&b).unwrap();
+        blocked(approved);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "Moves only a newly created synthetic file to the macOS Trash"]
+    fn native_trash() {
+        let dir = fixture("native");
+        let p = dir.join(format!("SquirrelDisk-Offline-test-{}.txt", std::process::id()));
+        fs::write(&p, "Disposable SquirrelDisk Offline Trash test").unwrap();
+        let progress = DeleteProgress::default();
+        review(selection(&p)).confirm(true, true).unwrap().run(&progress, trash);
+        assert!(!p.exists(), "{:?}", progress.errors.lock().unwrap());
+        fs::remove_dir(dir).unwrap();
+    }
+}

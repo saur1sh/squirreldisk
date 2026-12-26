@@ -209,7 +209,7 @@ impl App {
             let kind = if v.is_boot {
                 tr("startup disk")
             } else if v.removable {
-                tr("removable")
+                "mounted disk"
             } else {
                 tr("volume")
             };

@@ -7,7 +7,6 @@
   "Choose a folder to scan": "স্ক্যান করার জন্য একটি ফোল্ডার বেছে নিন",
   "drop a folder anywhere to scan it · Esc goes back": "স্ক্যান করতে যেকোনো জায়গায় ফোল্ডার ছেড়ে দিন · Esc চাপলে ফিরে যাবে",
   "startup disk": "স্টার্টআপ ডিস্ক",
-  "removable": "অপসারণযোগ্য",
   "volume": "ভলিউম",
   "scanning · {percent}% · {files} files": "স্ক্যান হচ্ছে · {percent}% · {files}টি ফাইল",
   "scanning · {files} files": "স্ক্যান হচ্ছে · {files}টি ফাইল",
