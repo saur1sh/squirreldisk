@@ -42,6 +42,7 @@ impl Os {
 /// `\\.\` prefixes, so every spelling of a place compares equal.
 fn norm(p: &str, os: Os) -> String {
     let mut s = p.replace('\\', "/");
+    if os==Os::Mac{s=s.to_lowercase();}
     let mut keep = 0; // leading parts `..` can't climb above: a drive, or a UNC server and share
     let mut verbatim = false;
     if os == Os::Windows {
@@ -140,7 +141,7 @@ impl Rules {
                     for sub in ["Library", "Documents", "Desktop", "Pictures", "Music", "Movies", "Downloads", ".config", ".local", "Applications"] {
                         r.forbidden_exact.push(under(sub));
                     }
-                    for sub in [".ssh", ".gnupg", "Library/Keychains", ".password-store", "Library/Mobile Documents"] {
+                    for sub in [".ssh", ".gnupg", ".aws", ".kube", ".docker", "Library/Keychains", ".password-store", "Library/Mobile Documents"] {
                         r.forbidden_trees.push(under(sub));
                     }
                     for sub in ["Library", ".config", ".local/share"] {
@@ -225,7 +226,7 @@ impl Rules {
             return Verdict::Forbidden("this is the root of a disk".into());
         }
         if self.os != Os::Windows {
-            if (p.starts_with("/Volumes/") && depth == 2) || (p.starts_with("/mnt/") && depth == 2) || (p.starts_with("/media/") && depth <= 3) {
+            if (p.to_ascii_lowercase().starts_with("/volumes/") && depth == 2) || (p.starts_with("/mnt/") && depth == 2) || (p.starts_with("/media/") && depth <= 3) {
                 return Verdict::Forbidden("this is a mounted volume".into());
             }
         }
