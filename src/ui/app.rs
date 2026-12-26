@@ -365,9 +365,6 @@ pub struct App {
     pub update_prompted: Option<String>,
     /// "Update now" was chosen: restart as soon as the update is installed.
     pub update_restart: bool,
-    pub sponsors: crate::sponsor::Sponsors,
-    /// Sponsor pictures on the GPU, by URL.
-    pub sponsor_art: std::collections::HashMap<String, super::ads::Art>,
     /// App icon as a texture, for the home header.
     pub logo: Option<egui::TextureHandle>,
     pub dock: DockState,
@@ -585,8 +582,6 @@ impl App {
             update_checked: Instant::now(),
             update_prompted: None,
             update_restart: false,
-            sponsors: crate::sponsor::Sponsors::start(settings.sponsor_measurement),
-            sponsor_art: Default::default(),
             logo: None,
             dock: DockState::default(),
             director: super::director::Director::from_env(),
@@ -611,40 +606,6 @@ impl App {
         self.scans.lock().unwrap().set(done.map(|s| (s.tree.clone(), s.watch.is_some())));
     }
 
-    /// Feeds the local sponsor matcher with the startup disk fill level.
-    pub fn update_sponsor_disk(&self) {
-        let boot = self.volumes.iter().find(|v| v.is_boot).map(|v| v.used_frac());
-        let external = self.volumes.iter().any(|v| v.removable);
-        self.sponsors.set_disk(boot, external);
-    }
-
-    /// Draws the sponsor banner of `choice` and handles views and clicks.
-    pub fn sponsor_banner(&mut self, ui: &mut egui::Ui, rect: Rect, placement: &'static str, choice: crate::sponsor::Choice) {
-        let personalized = self.settings.personalized_sponsors;
-        let measure = self.settings.sponsor_measurement;
-        self.sponsors.record_view(&choice.ad, placement, measure);
-        let theme = self.theme.clone();
-        // the ad's picture closest to this banner's shape
-        let pictures = self.sponsors.pictures(&choice.ad);
-        for (url, pic) in &pictures {
-            if !self.sponsor_art.contains_key(url) {
-                let art = super::ads::Art::new(ui.ctx(), url, pic);
-                self.sponsor_art.insert(url.clone(), art);
-            }
-        }
-        let arts: Vec<&super::ads::Art> = pictures.iter().filter_map(|(u, _)| self.sponsor_art.get(u)).collect();
-        let art = super::ads::best(arts.iter().map(|a| a.size()), rect.size()).map(|i| arts[i]);
-        if let super::ads::BannerAction::Open = super::ads::banner(ui, rect, egui::Id::new(("sponsor", placement)), &choice, art, personalized, &theme) {
-            os_open(&self.sponsors.click_url(&choice.ad, placement, measure), false);
-        }
-    }
-
-    /// The sponsor to show, if any: without one there is no banner.
-    pub fn sponsor(&self) -> Option<crate::sponsor::Choice> {
-        let choice = self.sponsors.choose(self.settings.personalized_sponsors)?;
-        // shown once its picture is ready (or failed: then with its texts)
-        (!self.sponsors.pictures_loading(&choice.ad)).then_some(choice)
-    }
 
     /// Mirrors scan progress in the Dock icon: the ring fills up and the acorn
     /// wobbles while scanning, then it hops once and returns to the full icon.
@@ -907,7 +868,6 @@ impl App {
         let mut sounds: Vec<Sfx> = Vec::new();
         let mut toasts: Vec<(String, Color32)> = Vec::new();
         let mut auth_needed: Option<(String, String)> = None;
-        let mut interest_jobs: Vec<SharedTree> = Vec::new();
         let watch_enabled = self.settings.watch_fs;
         for s in self.sessions.iter_mut() {
             // scan finished?
@@ -923,9 +883,6 @@ impl App {
                 } else {
                     // A finished scan speaks for itself: no toast, just the (optional) sound.
                     sounds.push(Sfx::Success);
-                    if s.source().is_local() {
-                        interest_jobs.push(s.tree.clone());
-                    }
                     if watch_enabled && s.source().is_local() {
                         let root = s.tree.read().unwrap().root_path.clone();
                         s.watch = FsWatch::new(std::path::Path::new(&root));
@@ -982,12 +939,6 @@ impl App {
         }
         for (t, c) in toasts {
             self.toasts.push(t, c);
-        }
-        if self.settings.personalized_sponsors {
-            for tree in interest_jobs {
-                // On-device only: folder names + sizes already in memory.
-                self.sponsors.learn_from_scan(tree);
-            }
         }
         if let Some((host, path)) = auth_needed {
             let retry = self.ssh_tried.contains(&host);
@@ -1073,9 +1024,6 @@ impl eframe::App for App {
         self.last_frame = now;
         self.time += self.dt as f64;
         self.apply_theme(&ctx);
-        if self.time < 0.1 {
-            self.update_sponsor_disk();
-        }
         self.direct(&ctx);
         self.marks.clear();
         self.debug_hooks(&ctx);
@@ -1091,7 +1039,6 @@ impl eframe::App for App {
         if self.volumes_at.elapsed() > Duration::from_secs(5) && self.screen == Screen::Home {
             self.volumes = disks::list();
             self.volumes_at = Instant::now();
-            self.update_sponsor_disk();
         }
 
         // dropped folders → scan
