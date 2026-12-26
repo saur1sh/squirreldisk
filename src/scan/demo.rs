@@ -50,9 +50,36 @@ impl Rng {
 }
 
 const DIRS: &[&str] = &[
-    "assets", "cache", "build", "src", "data", "images", "logs", "v2", "archive", "exports", "tmp", "lib", "resources",
-    "backup", "media", "renders", "samples", "models", "packages", "vendor", "dist", "shared", "old", "2024", "2025",
-    "drafts", "raw", "thumbnails", "fonts", "plugins",
+    "assets",
+    "cache",
+    "build",
+    "src",
+    "data",
+    "images",
+    "logs",
+    "v2",
+    "archive",
+    "exports",
+    "tmp",
+    "lib",
+    "resources",
+    "backup",
+    "media",
+    "renders",
+    "samples",
+    "models",
+    "packages",
+    "vendor",
+    "dist",
+    "shared",
+    "old",
+    "2024",
+    "2025",
+    "drafts",
+    "raw",
+    "thumbnails",
+    "fonts",
+    "plugins",
 ];
 const EXT: &[&str] = &["mov", "mp4", "zip", "dmg", "psd", "raw", "wav", "bin", "db", "pack", "tar.gz", "sqlite", "jpg", "pdf"];
 
@@ -169,15 +196,31 @@ fn startup_disk_files(name: &str) -> Tree {
 
     let apps = b.dir(r, "Applications");
     for (n, s) in [
-        ("Xcode.app", 12.4), ("Final Cut Pro.app", 6.1), ("Adobe Photoshop 2026", 7.2), ("Logic Pro.app", 4.3),
-        ("Docker.app", 3.1), ("Microsoft Word.app", 2.9), ("Microsoft Excel.app", 2.7), ("Blender.app", 1.9),
-        ("Android Studio.app", 2.4), ("Steam.app", 0.6), ("Figma.app", 0.5), ("Spotify.app", 0.4),
-        ("Visual Studio Code.app", 0.6), ("Slack.app", 0.5), ("Google Chrome.app", 1.3), ("Zoom.app", 0.3),
+        ("Xcode.app", 12.4),
+        ("Final Cut Pro.app", 6.1),
+        ("Adobe Photoshop 2026", 7.2),
+        ("Logic Pro.app", 4.3),
+        ("Docker.app", 3.1),
+        ("Microsoft Word.app", 2.9),
+        ("Microsoft Excel.app", 2.7),
+        ("Blender.app", 1.9),
+        ("Android Studio.app", 2.4),
+        ("Steam.app", 0.6),
+        ("Figma.app", 0.5),
+        ("Spotify.app", 0.4),
+        ("Visual Studio Code.app", 0.6),
+        ("Slack.app", 0.5),
+        ("Google Chrome.app", 1.3),
+        ("Zoom.app", 0.3),
     ] {
         b.folder(apps, n, (s * GB as f64) as u64, 3);
     }
     for i in 0..40 {
-        let name = format!("{}.app", ["Notes Pro", "PixelDraw", "Taskly", "Mailbird", "Cleanup", "Beatbox", "ScreenKit", "Markdown", "Ferry", "Orbit"][i % 10].to_string() + if i >= 10 { &["", " 2", " X", " Plus"][i / 10] } else { "" });
+        let name = format!(
+            "{}.app",
+            ["Notes Pro", "PixelDraw", "Taskly", "Mailbird", "Cleanup", "Beatbox", "ScreenKit", "Markdown", "Ferry", "Orbit"][i % 10].to_string()
+                + if i >= 10 { &["", " 2", " X", " Plus"][i / 10] } else { "" }
+        );
         let s = 80 * MB + b.rng.next() % (900 * MB);
         b.folder(apps, &name, s, 2);
     }

@@ -45,10 +45,7 @@ impl Progress {
     /// A directory that has been blocking a worker for longer than `secs`.
     pub fn stuck(&self, secs: f32) -> Option<(String, f32)> {
         let v = self.inflight.lock().unwrap();
-        v.iter()
-            .map(|(_, p, t)| (p.clone(), t.elapsed().as_secs_f32()))
-            .filter(|(_, e)| *e > secs)
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+        v.iter().map(|(_, p, t)| (p.clone(), t.elapsed().as_secs_f32())).filter(|(_, e)| *e > secs).max_by(|a, b| a.1.total_cmp(&b.1))
     }
     pub fn fail(&self, s: impl Into<String>) {
         *self.error.lock().unwrap() = Some(s.into());

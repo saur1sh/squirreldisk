@@ -27,7 +27,9 @@ impl Script {
     /// The script of `c`, among the ones the bundled fonts don't cover.
     fn of(c: char) -> Option<Script> {
         Some(match c {
-            '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' => Script::Arabic,
+            '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' => {
+                Script::Arabic
+            }
             '\u{0900}'..='\u{097F}' | '\u{A8E0}'..='\u{A8FF}' => Script::Devanagari,
             '\u{0980}'..='\u{09FF}' => Script::Bengali,
             '\u{0B80}'..='\u{0BFF}' => Script::Tamil,
@@ -35,7 +37,12 @@ impl Script {
             '\u{0E00}'..='\u{0E7F}' => Script::Thai,
             '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}' | '\u{AC00}'..='\u{D7FF}' => Script::Hangul,
             // ideographs, kana, bopomofo, CJK punctuation and full-width forms
-            '\u{2E80}'..='\u{2FDF}' | '\u{3000}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}' => Script::Cjk,
+            '\u{2E80}'..='\u{2FDF}'
+            | '\u{3000}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FFEF}'
+            | '\u{20000}'..='\u{3FFFF}' => Script::Cjk,
             _ => return None,
         })
     }
@@ -131,7 +138,7 @@ pub fn system_language() -> &'static str {
     #[cfg(target_os = "macos")]
     if raw.is_none() {
         // Apps launched from Finder have no LANG: ask for the preferred languages.
-        raw = objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|l|l.to_string());
+        raw = objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|l| l.to_string());
     }
     #[cfg(windows)]
     if raw.is_none() {
@@ -249,11 +256,15 @@ pub fn system_font(code: &str) -> Option<(Vec<u8>, u32)> {
         (true, _, Script::Telugu) => &["/System/Library/Fonts/KohinoorTelugu.ttc", "/System/Library/Fonts/Supplemental/Telugu Sangam MN.ttc"],
         (true, _, Script::Tamil) => &["/System/Library/Fonts/Supplemental/Tamil Sangam MN.ttc", "/System/Library/Fonts/Supplemental/Tamil MN.ttc"],
         (true, _, Script::Thai) => &["/System/Library/Fonts/ThonburiUI.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
-        (_, true, Script::Cjk) if code == "ja" => &["C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\meiryo.ttc", "C:\\Windows\\Fonts\\msgothic.ttc"],
+        (_, true, Script::Cjk) if code == "ja" => {
+            &["C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\meiryo.ttc", "C:\\Windows\\Fonts\\msgothic.ttc"]
+        }
         (_, true, Script::Cjk) => &["C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\simsun.ttc"],
         (_, true, Script::Hangul) => &["C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\gulim.ttc"],
         (_, true, Script::Arabic) => &["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\tahoma.ttf"],
-        (_, true, Script::Devanagari | Script::Bengali | Script::Tamil | Script::Telugu) => &["C:\\Windows\\Fonts\\Nirmala.ttf", "C:\\Windows\\Fonts\\NirmalaUI.ttf", "C:\\Windows\\Fonts\\Nirmala.ttc"],
+        (_, true, Script::Devanagari | Script::Bengali | Script::Tamil | Script::Telugu) => {
+            &["C:\\Windows\\Fonts\\Nirmala.ttf", "C:\\Windows\\Fonts\\NirmalaUI.ttf", "C:\\Windows\\Fonts\\Nirmala.ttc"]
+        }
         (_, true, Script::Thai) => &["C:\\Windows\\Fonts\\leelawui.ttf", "C:\\Windows\\Fonts\\tahoma.ttf"],
         _ => &[],
     };
@@ -317,7 +328,13 @@ mod tests {
                 }
             }
             let missing: Vec<&String> = english_keys.iter().filter(|k| !map.contains_key(*k)).collect();
-            assert!(missing.len() <= english_keys.len() / 10, "{}: {} strings missing, e.g. {:?}", l.code, missing.len(), missing.iter().take(3).collect::<Vec<_>>());
+            assert!(
+                missing.len() <= english_keys.len() / 10,
+                "{}: {} strings missing, e.g. {:?}",
+                l.code,
+                missing.len(),
+                missing.iter().take(3).collect::<Vec<_>>()
+            );
         }
     }
 

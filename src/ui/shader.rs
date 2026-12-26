@@ -151,11 +151,7 @@ pub struct Frame {
 impl SunburstGl {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
         let sv = egui_glow::ShaderVersion::get(gl);
-        let header = format!(
-            "{}\n{}",
-            sv.version_declaration(),
-            if sv.is_new_shader_interface() { "#define NEW_SHADER_INTERFACE\n" } else { "" }
-        );
+        let header = format!("{}\n{}", sv.version_declaration(), if sv.is_new_shader_interface() { "#define NEW_SHADER_INTERFACE\n" } else { "" });
         unsafe {
             let program = gl.create_program()?;
             let mut shaders = Vec::new();

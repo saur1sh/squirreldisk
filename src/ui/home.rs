@@ -28,7 +28,6 @@ impl App {
         let t = self.time;
         self.window_drag_area(ui, Rect::from_min_size(screen.min, Vec2::new(screen.width(), 90.0 + TITLEBAR_INSET)));
 
-
         let w = (screen.width() - 64.0).min(820.0);
         let x0 = screen.center().x - w / 2.0;
         // The page scrolls when the window is shorter than the content.
@@ -53,7 +52,13 @@ impl App {
             });
             p.image(tex.id(), logo, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             p.text(Pos2::new(x0 + 58.0, y + 8.0), Align2::LEFT_TOP, "SquirrelDisk Offline", widgets::brand(26.0), theme.text);
-p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-only until you confirm a move to Trash",font(13.0),theme.text_dim);
+            p.text(
+                Pos2::new(x0 + 59.0, y + 40.0),
+                Align2::LEFT_TOP,
+                "Local disks only   ·   Read-only until you confirm a move to Trash",
+                font(13.0),
+                theme.text_dim,
+            );
         }
         let gear = Rect::from_center_size(Pos2::new(x0 + w - 18.0, y + 26.0), Vec2::splat(36.0));
         if widgets::icon_button(ui, gear, Id::new("settings"), Icon::Gear, &theme, true).clicked() {
@@ -75,7 +80,7 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
             y += 40.0;
         }
 
-// Scans in this window only.
+        // Scans in this window only.
         let others: Vec<usize> = (0..self.sessions.len()).filter(|i| !matches!(self.sessions[*i].target, Target::Volume(_))).collect();
         if !others.is_empty() {
             y += 8.0;
@@ -90,9 +95,11 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
 
         // --- add a place: just under the disks (or recent scans), no heading
         y += 8.0;
-        let rect=Rect::from_min_size(Pos2::new(x0,y),Vec2::new(w,60.0));
-        if source_card(ui,rect,Id::new("folder"),Icon::Folder,tr("A folder"),tr("Pick any folder, or drop it here"),&theme).clicked(){
-            if let Some(p)=rfd::FileDialog::new().set_title(tr("Choose a folder to scan")).pick_folder(){self.start_session(Target::Folder(p));}
+        let rect = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 60.0));
+        if source_card(ui, rect, Id::new("folder"), Icon::Folder, tr("A folder"), tr("Pick any folder, or drop it here"), &theme).clicked() {
+            if let Some(p) = rfd::FileDialog::new().set_title(tr("Choose a folder to scan")).pick_folder() {
+                self.start_session(Target::Folder(p));
+            }
         }
         y += 74.0;
 
@@ -101,7 +108,17 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
         y += 22.0;
         let rect = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 64.0));
         let dupes = self.dupes.as_ref().map(|d| d.is_scanning().then(|| tr("Comparing…").to_string()));
-        if tool_card(ui, rect, Id::new("tool-dupes"), Icon::Copies, widgets::hue::DUPES, tr("Find duplicates"), tr("Photos, videos and projects copied in more than one place"), dupes, &theme) {
+        if tool_card(
+            ui,
+            rect,
+            Id::new("tool-dupes"),
+            Icon::Copies,
+            widgets::hue::DUPES,
+            tr("Find duplicates"),
+            tr("Photos, videos and projects copied in more than one place"),
+            dupes,
+            &theme,
+        ) {
             self.open_dupes();
         }
         y += 76.0;
@@ -112,7 +129,17 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
             let size: u64 = s.junk.found.as_ref()?.hits.iter().filter(|h| t.is_alive(h.node)).map(|h| t.get(h.node).size).sum();
             Some(trf("{size} can be freed on {place}", &[("size", &fmt_size(size)), ("place", &s.title)]))
         });
-        if tool_card(ui, rect, Id::new("tool-clean"), Icon::Broom, widgets::hue::CLEAN, tr("Free up space"), "Review caches, logs and leftover files", clean, &theme) {
+        if tool_card(
+            ui,
+            rect,
+            Id::new("tool-clean"),
+            Icon::Broom,
+            widgets::hue::CLEAN,
+            tr("Free up space"),
+            "Review caches, logs and leftover files",
+            clean,
+            &theme,
+        ) {
             self.open_cleanup();
         }
         y += 76.0;
@@ -123,7 +150,10 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
         p.text(Pos2::new(screen.center().x, foot_y), Align2::CENTER_CENTER, foot, font(11.5), theme.text_faint);
         self.home_content_h = y + 44.0 - page_top;
         if max_scroll > 0.0 {
-            let track = Rect::from_min_max(Pos2::new(screen.right() - 9.0, screen.top() + TITLEBAR_INSET + 8.0), Pos2::new(screen.right() - 4.0, screen.bottom() - 8.0));
+            let track = Rect::from_min_max(
+                Pos2::new(screen.right() - 9.0, screen.top() + TITLEBAR_INSET + 8.0),
+                Pos2::new(screen.right() - 4.0, screen.bottom() - 8.0),
+            );
             let thumb_h = (track.height() * screen.height() / self.home_content_h).max(32.0);
             let t = self.home_scroll / max_scroll;
             let thumb = Rect::from_min_size(Pos2::new(track.left(), track.top() + (track.height() - thumb_h) * t), Vec2::new(track.width(), thumb_h));
@@ -176,7 +206,13 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
             let w = (col_r - col_l - room - 20.0).max(60.0);
             let n = widgets::truncate(p, &v.name, &bold(15.0), w);
             p.text(Pos2::new(col_l, r.top() + 27.0), Align2::LEFT_CENTER, n, bold(15.0), theme.text);
-            let kind = if v.is_boot { tr("startup disk") } else if v.removable { tr("removable") } else { tr("volume") };
+            let kind = if v.is_boot {
+                tr("startup disk")
+            } else if v.removable {
+                tr("removable")
+            } else {
+                tr("volume")
+            };
             let sub = format!("{} · {} · {} · {}", fmt_size(v.total), kind, v.fs, v.mount);
             let sub = widgets::truncate(p, &sub, &font(12.0), w);
             p.text(Pos2::new(col_l, r.top() + 48.0), Align2::LEFT_CENTER, sub, font(12.0), theme.text_dim);
@@ -196,7 +232,10 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
                 ui.ctx().request_repaint();
                 let files = s.progress.files.load(Ordering::Relaxed);
                 let txt = match frac {
-                    Some(f) => trf("scanning · {percent}% · {files} files", &[("percent", &format!("{:.0}", f * 100.0)), ("files", &crate::tree::fmt_count_compact(files))]),
+                    Some(f) => trf(
+                        "scanning · {percent}% · {files} files",
+                        &[("percent", &format!("{:.0}", f * 100.0)), ("files", &crate::tree::fmt_count_compact(files))],
+                    ),
                     None => trf("scanning · {files} files", &[("files", &crate::tree::fmt_count_compact(files))]),
                 };
                 p.text(Pos2::new(col_r, r.center().y), Align2::RIGHT_CENTER, &txt, font(12.0), theme.text_dim);
@@ -260,7 +299,10 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
             trf("failed: {error}", &[("error", &e)])
         } else if s.is_scanning() {
             let st = s.progress.status.lock().unwrap().clone();
-            trf("{status}… {files} files", &[("status", &tr_status(&st)), ("files", &crate::tree::fmt_count_compact(s.progress.files.load(Ordering::Relaxed)))])
+            trf(
+                "{status}… {files} files",
+                &[("status", &tr_status(&st)), ("files", &crate::tree::fmt_count_compact(s.progress.files.load(Ordering::Relaxed)))],
+            )
         } else {
             format!("{} · {}", kind, fmt_size(size))
         };
@@ -280,7 +322,10 @@ p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-
         }
         let bw = button_w(ui.painter());
         let btn = Rect::from_min_size(Pos2::new(rect.right() - 14.0 - bw, rect.center().y - 16.0), Vec2::new(bw, 32.0));
-        if widgets::button(ui, btn, id.with("v"), if scanning { tr("Watch") } else { tr("View") }, Some(Icon::Eye), BtnStyle::Subtle, &theme).clicked() || resp.clicked() {
+        if widgets::button(ui, btn, id.with("v"), if scanning { tr("Watch") } else { tr("View") }, Some(Icon::Eye), BtnStyle::Subtle, &theme)
+            .clicked()
+            || resp.clicked()
+        {
             self.screen = Screen::Session(i);
         }
         let x = Rect::from_center_size(Pos2::new(btn.left() - 22.0, btn.center().y), Vec2::splat(28.0));
@@ -308,7 +353,17 @@ pub fn section_label(ui: &Ui, pos: Pos2, text: &str, theme: &super::theme::Theme
 /// A wide card that opens a tool; `running` is Some once the tool was opened.
 #[allow(clippy::too_many_arguments)]
 /// `open`: the tool was opened, with what to say instead of `sub`.
-fn tool_card(ui: &mut Ui, rect: Rect, id: Id, icon: Icon, hue: Color32, title: &str, sub: &str, open: Option<Option<String>>, theme: &super::theme::Theme) -> bool {
+fn tool_card(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    icon: Icon,
+    hue: Color32,
+    title: &str,
+    sub: &str,
+    open: Option<Option<String>>,
+    theme: &super::theme::Theme,
+) -> bool {
     let resp = ui.interact(rect, id, Sense::click());
     let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.15);
     {
@@ -338,7 +393,7 @@ fn source_card(ui: &mut Ui, rect: Rect, id: Id, icon: Icon, title: &str, sub: &s
     }
     let p = ui.painter();
     let r = rect;
-    
+
     p.rect_filled(r, cr(10.0), lerp_color(with_alpha(theme.surface, 0.8), theme.surface_hi, h));
     p.rect_stroke(r, cr(10.0), Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.6), theme.accent, h * 0.7)), egui::StrokeKind::Inside);
     let ic = Pos2::new(r.left() + 12.0 + 17.0, r.center().y);

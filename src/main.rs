@@ -15,10 +15,15 @@ mod ui;
 mod watch;
 
 fn main() {
-    if let Err(e)=storage::configure(){eprintln!("Cannot enable offline file policy: {e}");std::process::exit(1);}
+    if let Err(e) = storage::configure() {
+        eprintln!("Cannot enable offline file policy: {e}");
+        std::process::exit(1);
+    }
     let args: Vec<String> = std::env::args().skip(1).map(cli::clean_arg).collect();
-    if cli::handles(&args) {std::process::exit(cli::main(&args));}
-    let folder=args.iter().find(|a|!a.starts_with('-')).map(|p|cli::absolute(p.as_ref()));
+    if cli::handles(&args) {
+        std::process::exit(cli::main(&args));
+    }
+    let folder = args.iter().find(|a| !a.starts_with('-')).map(|p| cli::absolute(p.as_ref()));
     run_gui(folder);
 }
 fn run_gui(folder: Option<std::path::PathBuf>) {
@@ -42,11 +47,15 @@ fn run_gui(folder: Option<std::path::PathBuf>) {
     }
     // centred at the default size; the app then sizes it to the screen
     let options = eframe::NativeOptions { viewport, multisampling: 0, centered: true, ..Default::default() };
-    if let Err(e) = eframe::run_native("SquirrelDisk Offline", options, Box::new(|cc| {
-        let mut app = ui::app::App::new(cc);
-        app.open_at_start = folder;
-        Ok(Box::new(app))
-    })) {
+    if let Err(e) = eframe::run_native(
+        "SquirrelDisk Offline",
+        options,
+        Box::new(|cc| {
+            let mut app = ui::app::App::new(cc);
+            app.open_at_start = folder;
+            Ok(Box::new(app))
+        }),
+    ) {
         eprintln!("SquirrelDisk failed to start: {e}");
         std::process::exit(1);
     }

@@ -35,7 +35,11 @@ impl View {
         View { node, skip: 0 }
     }
     pub fn key(&self) -> u64 {
-        if self.skip > 0 { group_key(self.node, self.skip) } else { self.node as u64 }
+        if self.skip > 0 {
+            group_key(self.node, self.skip)
+        } else {
+            self.node as u64
+        }
     }
 }
 
@@ -47,7 +51,11 @@ pub fn group_key(parent: u32, skip: usize) -> u64 {
 pub enum SegKind {
     Node(Kind),
     /// Aggregate of the children of `parent` from index `skip` on.
-    Group { parent: u32, skip: usize, count: usize },
+    Group {
+        parent: u32,
+        skip: usize,
+        count: usize,
+    },
     /// Unused space on the volume (only at the root of a disk scan).
     Free,
 }
@@ -355,13 +363,7 @@ pub struct SegStyle {
 }
 
 /// Tessellates annular sectors into a triangle list (interleaved floats).
-pub fn build_vertices(
-    anims: &[&Anim],
-    geo: &Geometry,
-    mut style: impl FnMut(&Anim) -> SegStyle,
-    out: &mut Vec<f32>,
-    indices: &mut Vec<u32>,
-) {
+pub fn build_vertices(anims: &[&Anim], geo: &Geometry, mut style: impl FnMut(&Anim) -> SegStyle, out: &mut Vec<f32>, indices: &mut Vec<u32>) {
     out.clear();
     indices.clear();
     for a in anims {

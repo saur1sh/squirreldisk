@@ -242,8 +242,8 @@ pub enum Screen {
 pub enum Modal {
     Settings,
     Review(super::modals::ReviewDialog),
-    Deleting { session:Option<usize>,job:Arc<DeleteProgress> },
-    Error {title:String,message:String},
+    Deleting { session: Option<usize>, job: Arc<DeleteProgress> },
+    Error { title: String, message: String },
 }
 
 /// Drives the animated Dock tile on macOS.
@@ -603,9 +603,13 @@ impl App {
     }
 
     pub fn start_session(&mut self, target: Target) {
-        let path=match &target {Target::Folder(p)=>p.as_path(),Target::Volume(v)=>std::path::Path::new(&v.mount)};
-        if !scan::demo::enabled() && !crate::storage::folder(path){
-            self.open_modal(Modal::Error{title:"Unavailable folder".into(),message:crate::storage::SKIP.into()});return;
+        let path = match &target {
+            Target::Folder(p) => p.as_path(),
+            Target::Volume(v) => std::path::Path::new(&v.mount),
+        };
+        if !scan::demo::enabled() && !crate::storage::folder(path) {
+            self.open_modal(Modal::Error { title: "Unavailable folder".into(), message: crate::storage::SKIP.into() });
+            return;
         }
         if self.screen == Screen::Dupes {
             if let Some(d) = self.dupes.as_mut() {
@@ -685,7 +689,10 @@ impl App {
         let mut toasts: Vec<(String, Color32)> = Vec::new();
         let watch_enabled = self.settings.watch_fs;
         for s in self.sessions.iter_mut() {
-            if !watch_enabled { s.watch=None; s.pending.clear(); }
+            if !watch_enabled {
+                s.watch = None;
+                s.pending.clear();
+            }
             // scan finished?
             if !s.was_done && s.progress.is_done() {
                 s.was_done = true;
@@ -697,8 +704,10 @@ impl App {
                 } else {
                     // A finished scan speaks for itself: no toast, just the (optional) sound.
                     sounds.push(Sfx::Success);
-                    let skipped=s.progress.errors.load(Ordering::Relaxed);
-                    if skipped>0 {toasts.push((format!("{skipped} entries skipped · Limited access or unavailable files"), self.theme.warn));}
+                    let skipped = s.progress.errors.load(Ordering::Relaxed);
+                    if skipped > 0 {
+                        toasts.push((format!("{skipped} entries skipped · Limited access or unavailable files"), self.theme.warn));
+                    }
                     if watch_enabled && !s.progress.cancelled() && s.source().is_local() {
                         let root = s.tree.read().unwrap().root_path.clone();
                         s.watch = FsWatch::new(std::path::Path::new(&root));
@@ -719,7 +728,11 @@ impl App {
                     s.last_event = Instant::now();
                 }
             }
-            if !s.pending.is_empty() && s.last_event.elapsed() > Duration::from_millis(600) && !s.refreshing.load(Ordering::Relaxed) && s.delete.is_none() {
+            if !s.pending.is_empty()
+                && s.last_event.elapsed() > Duration::from_millis(600)
+                && !s.refreshing.load(Ordering::Relaxed)
+                && s.delete.is_none()
+            {
                 let paths: Vec<PathBuf> = s.pending.drain().collect();
                 let tree = s.tree.clone();
                 let flag = s.refreshing.clone();
@@ -730,7 +743,9 @@ impl App {
                 });
             }
             // what can be cleaned: searched again once the tree is still
-            let busy = s.delete.as_ref().is_some_and(|d| !d.finished.load(Ordering::Relaxed)) || s.refreshing.load(Ordering::Relaxed) || s.expanding.load(Ordering::Relaxed);
+            let busy = s.delete.as_ref().is_some_and(|d| !d.finished.load(Ordering::Relaxed))
+                || s.refreshing.load(Ordering::Relaxed)
+                || s.expanding.load(Ordering::Relaxed);
             let settled = s.was_done && s.progress.error.lock().unwrap().is_none() && s.source().is_local() && !scan::demo::enabled() && !busy;
             s.junk.poll(&s.tree, settled, ctx);
             // deletion progress
@@ -745,8 +760,8 @@ impl App {
                     s.collector.retain(|c| !done.contains(c));
                     // once per job: completions arrive frame after frame
                     if !d.sounded.swap(true, Ordering::Relaxed) {
-                        let colors:Vec<Color32>=self.theme.wheel.iter().map(|c|Color32::from_rgb(c[0],c[1],c[2])).collect();
-                        self.particles.confetti(ctx.content_rect(),&colors);
+                        let colors: Vec<Color32> = self.theme.wheel.iter().map(|c| Color32::from_rgb(c[0], c[1], c[2])).collect();
+                        self.particles.confetti(ctx.content_rect(), &colors);
                         sounds.push(Sfx::Crunch);
                     }
                 }
@@ -762,7 +777,6 @@ impl App {
             self.sfx(snd);
         }
     }
-
 }
 
 /// Maps a batch of changed paths to tree updates.
@@ -777,12 +791,18 @@ fn apply_fs_changes(tree: &SharedTree, paths: Vec<PathBuf>) {
             if id == crate::tree::NONE {
                 continue;
             }
-            let md=crate::storage::checked(&p);
-            if exact && md.as_ref().is_err_and(|e|e.kind()==std::io::ErrorKind::NotFound) && id != t.root {
+            let md = crate::storage::checked(&p);
+            if exact && md.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && id != t.root {
                 removed.push(id);
                 continue;
             }
-let dir=if exact && t.get(id).kind==Kind::Dir && md.is_ok_and(|m|m.is_dir()){id}else if exact{t.get(id).parent}else{id};
+            let dir = if exact && t.get(id).kind == Kind::Dir && md.is_ok_and(|m| m.is_dir()) {
+                id
+            } else if exact {
+                t.get(id).parent
+            } else {
+                id
+            };
             if dir != crate::tree::NONE && t.get(dir).kind == Kind::Dir {
                 dirs.insert(dir);
             }
@@ -836,7 +856,7 @@ impl eframe::App for App {
 
         // dropped folders → scan
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(p) = dropped.into_iter().next().filter(|_|self.modal.is_none()) {
+        if let Some(p) = dropped.into_iter().next().filter(|_| self.modal.is_none()) {
             self.start_session(Target::Folder(p));
         }
 
@@ -878,7 +898,7 @@ impl eframe::App for App {
             }
         }
         let (esc, back) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Backspace)));
-        if esc && !matches!(self.modal,Some(Modal::Deleting{..})) {
+        if esc && !matches!(self.modal, Some(Modal::Deleting { .. })) {
             if self.ctx_menu.is_some() {
                 self.ctx_menu = None;
             } else if self.modal.as_ref().is_some_and(|m| !matches!(m, Modal::Deleting { .. })) {
@@ -911,7 +931,9 @@ impl eframe::App for App {
             || !self.particles.is_empty()
             || !self.toasts.is_empty()
             || match self.screen {
-                Screen::Session(i) => self.sessions.get(i).is_some_and(|s| if self.settings.chart_style == "treemap" { !s.treemap.settled } else { !s.anim.settled }),
+                Screen::Session(i) => {
+                    self.sessions.get(i).is_some_and(|s| if self.settings.chart_style == "treemap" { !s.treemap.settled } else { !s.anim.settled })
+                }
                 Screen::Home | Screen::Cleanup => false,
                 Screen::Dupes => self.dupes.as_ref().is_some_and(|d| d.is_scanning()),
             };
@@ -932,12 +954,21 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        self.modal=None;
-        if let Some(mut d)=self.dupes.take(){d.stop();if let Some(job)=d.removing{job.cancel.store(true,Ordering::Relaxed);}}
-        for s in &mut self.sessions{
-            s.watch=None;
-            if let Some(p)=&s.rescan{p.cancel.store(true,Ordering::Relaxed);}
-            if let Some(p)=&s.delete{p.cancel.store(true,Ordering::Relaxed);}
+        self.modal = None;
+        if let Some(mut d) = self.dupes.take() {
+            d.stop();
+            if let Some(job) = d.removing {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        for s in &mut self.sessions {
+            s.watch = None;
+            if let Some(p) = &s.rescan {
+                p.cancel.store(true, Ordering::Relaxed);
+            }
+            if let Some(p) = &s.delete {
+                p.cancel.store(true, Ordering::Relaxed);
+            }
         }
         if let (Some(gl), Some(r)) = (gl, &self.gl) {
             if let Ok(r) = r.lock() {
@@ -956,11 +987,11 @@ impl eframe::App for App {
 }
 
 /// Reveal only. Opening arbitrary content could launch apps or URLs.
-pub fn reveal(path:&str){
+pub fn reveal(path: &str) {
     use objc2_app_kit::NSWorkspace;
-    use objc2_foundation::{NSArray,NSString,NSURL};
-    if !scan::demo::enabled() && crate::storage::checked(path.as_ref()).is_ok(){
-        let url=NSURL::fileURLWithPath(&NSString::from_str(path));
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    if !scan::demo::enabled() && crate::storage::checked(path.as_ref()).is_ok() {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
         NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
     }
 }

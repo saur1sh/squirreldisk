@@ -117,7 +117,7 @@ impl App {
 
         let body = Rect::from_min_max(Pos2::new(screen.left(), bar.bottom() + 4.0), screen.max);
         let panel_w = (body.width() * 0.36).clamp(300.0, 440.0);
-let panel_bottom=body.bottom()-16.0;
+        let panel_bottom = body.bottom() - 16.0;
         let panel = Rect::from_min_max(Pos2::new(body.right() - panel_w - 16.0, body.top() + 6.0), Pos2::new(body.right() - 16.0, panel_bottom));
         let chart = Rect::from_min_max(Pos2::new(body.left() + 8.0, body.top()), Pos2::new(panel.left() - 8.0, body.bottom() - 76.0));
         let collector = Rect::from_min_size(Pos2::new(body.left() + 20.0, body.bottom() - 70.0), Vec2::new((chart.width() - 24.0).min(460.0), 54.0));
@@ -153,14 +153,32 @@ let panel_bottom=body.bottom()-16.0;
         let cy = bar.center().y;
         let nav = 24.0;
         let can_fwd = !self.sessions[si].fwd.is_empty();
-        if widgets::icon_button(ui, Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)), Id::new("nav-back"), Icon::Back, &theme, true).clicked() {
+        if widgets::icon_button(
+            ui,
+            Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)),
+            Id::new("nav-back"),
+            Icon::Back,
+            &theme,
+            true,
+        )
+        .clicked()
+        {
             if !self.sessions[si].go_back() {
                 self.screen = Screen::Home;
             }
             self.sfx(Sfx::BlipDown);
         }
         x += nav + 2.0;
-        if widgets::icon_button(ui, Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)), Id::new("nav-fwd"), Icon::Forward, &theme, can_fwd).clicked() {
+        if widgets::icon_button(
+            ui,
+            Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)),
+            Id::new("nav-fwd"),
+            Icon::Forward,
+            &theme,
+            can_fwd,
+        )
+        .clicked()
+        {
             self.sessions[si].go_forward();
             self.sfx(Sfx::Blip);
         }
@@ -258,7 +276,11 @@ let panel_bottom=body.bottom()-16.0;
             let s = &mut self.sessions[si];
             if let Target::Volume(v) = &s.target {
                 if s.free_at.elapsed().as_secs_f32() > 2.0 {
-                    s.free_space = if crate::scan::demo::enabled() { v.available } else { crate::scan::platform::volume_space(std::path::Path::new(&v.mount)).map(|x| x.1).unwrap_or(v.available) };
+                    s.free_space = if crate::scan::demo::enabled() {
+                        v.available
+                    } else {
+                        crate::scan::platform::volume_space(std::path::Path::new(&v.mount)).map(|x| x.1).unwrap_or(v.available)
+                    };
                     s.free_at = Instant::now();
                 }
             }
@@ -303,7 +325,11 @@ let panel_bottom=body.bottom()-16.0;
                     SegKind::Free => s.view,
                     _ => {
                         let t = s.tree.read().unwrap();
-                        if t.is_alive(a.node) { View::node(t.get(a.node).parent) } else { s.view }
+                        if t.is_alive(a.node) {
+                            View::node(t.get(a.node).parent)
+                        } else {
+                            s.view
+                        }
                     }
                 };
                 s.selected = if a.d > 0.5 && a.kind != SegKind::Free { Some(a.node) } else { None };
@@ -495,18 +521,38 @@ let panel_bottom=body.bottom()-16.0;
         let files = pr.files.load(Ordering::Relaxed);
         let bytes = pr.bytes.load(Ordering::Relaxed);
         let txt = match frac {
-            Some(f) => trf("{status} · {percent}% · {files} files · {size}", &[("status", &tr_status(&status)), ("percent", &format!("{:.0}", f * 100.0)), ("files", &crate::tree::fmt_count_compact(files)), ("size", &fmt_size(bytes))]),
-            None => trf("{status} · {files} files · {size}", &[("status", &tr_status(&status)), ("files", &crate::tree::fmt_count_compact(files)), ("size", &fmt_size(bytes))]),
+            Some(f) => trf(
+                "{status} · {percent}% · {files} files · {size}",
+                &[
+                    ("status", &tr_status(&status)),
+                    ("percent", &format!("{:.0}", f * 100.0)),
+                    ("files", &crate::tree::fmt_count_compact(files)),
+                    ("size", &fmt_size(bytes)),
+                ],
+            ),
+            None => trf(
+                "{status} · {files} files · {size}",
+                &[("status", &tr_status(&status)), ("files", &crate::tree::fmt_count_compact(files)), ("size", &fmt_size(bytes))],
+            ),
         };
         let g = p.layout_no_wrap(txt.clone(), bold(12.0), theme.text);
         let pill = Rect::from_center_size(Pos2::new(chart.center().x, chart.top() + 18.0), Vec2::new(g.size().x + 40.0, 30.0));
         widgets::shadow(p, pill, 8.0, 0.6, theme);
         p.rect_filled(pill, cr(8.0), with_alpha(theme.surface_hi, 0.95));
-        p.circle_filled(Pos2::new(pill.left() + 16.0, pill.center().y), 3.5, with_alpha(theme.accent2, 0.6 + 0.4 * (self.time as f32 * 4.0).sin().abs()));
+        p.circle_filled(
+            Pos2::new(pill.left() + 16.0, pill.center().y),
+            3.5,
+            with_alpha(theme.accent2, 0.6 + 0.4 * (self.time as f32 * 4.0).sin().abs()),
+        );
         p.galley(Pos2::new(pill.left() + 26.0, pill.center().y - g.size().y / 2.0), g, theme.text);
         // Only surface a path when a folder is blocking us (network mount, huge dir…).
         if let Some((cur, secs)) = pr.stuck(10.0) {
-            let c = widgets::truncate(p, &trf("Still reading {path} ({seconds}s)", &[("path", &cur), ("seconds", &format!("{secs:.0}"))]), &font(11.0), chart.width() - 60.0);
+            let c = widgets::truncate(
+                p,
+                &trf("Still reading {path} ({seconds}s)", &[("path", &cur), ("seconds", &format!("{secs:.0}"))]),
+                &font(11.0),
+                chart.width() - 60.0,
+            );
             p.text(Pos2::new(chart.center().x, pill.bottom() + 12.0), Align2::CENTER_CENTER, c, font(11.0), theme.warn);
         }
     }
@@ -736,10 +782,12 @@ let panel_bottom=body.bottom()-16.0;
             .iter()
             .map(|&c| {
                 let n = t.get(c);
-                let color = (if treemap_mode { s.treemap.color_of(c as u64) } else { s.anim.anims.get(&(c as u64)).map(|a| a.color) }).unwrap_or(match n.kind {
-                    Kind::Dir | Kind::File => theme.wheel_at(0.0),
-                    _ => theme.neutral,
-                });
+                let color = (if treemap_mode { s.treemap.color_of(c as u64) } else { s.anim.anims.get(&(c as u64)).map(|a| a.color) }).unwrap_or(
+                    match n.kind {
+                        Kind::Dir | Kind::File => theme.wheel_at(0.0),
+                        _ => theme.neutral,
+                    },
+                );
                 Row { node: c, label: node_label(&t, c), size: n.size, color, kind: n.kind, denied: n.denied(), collected: s.is_collected(&t, c) }
             })
             .collect();
@@ -781,7 +829,13 @@ let panel_bottom=body.bottom()-16.0;
                     p.circle_stroke(dot, 4.5 + h, Stroke::new(1.8, r.color));
                 }
             }
-            let tc = if r.collected { theme.text_faint } else if matches!(r.kind, Kind::SmallFiles | Kind::Hidden | Kind::Mount) { theme.text_dim } else { theme.text };
+            let tc = if r.collected {
+                theme.text_faint
+            } else if matches!(r.kind, Kind::SmallFiles | Kind::Hidden | Kind::Mount) {
+                theme.text_dim
+            } else {
+                theme.text
+            };
             let sz = fmt_size(r.size);
             let sw = p.layout_no_wrap(sz.clone(), bold(12.5), theme.text).size().x;
             let lw = rr.width() - 44.0 - sw - 12.0 - if r.denied { 60.0 } else { 0.0 };
@@ -791,9 +845,20 @@ let panel_bottom=body.bottom()-16.0;
                 p.text(Pos2::new(rr.right() - 16.0 - sw - 10.0, rr.center().y - 1.0), Align2::RIGHT_CENTER, tr("no access"), font(11.0), theme.warn);
             }
             if r.collected {
-                widgets::draw_icon(p, Icon::Acorn, Rect::from_center_size(Pos2::new(rr.right() - 16.0 - sw - 14.0, rr.center().y - 1.0), Vec2::splat(12.0)), theme.warn);
+                widgets::draw_icon(
+                    p,
+                    Icon::Acorn,
+                    Rect::from_center_size(Pos2::new(rr.right() - 16.0 - sw - 14.0, rr.center().y - 1.0), Vec2::splat(12.0)),
+                    theme.warn,
+                );
             }
-            p.text(Pos2::new(rr.right() - 12.0, rr.center().y - 1.0), Align2::RIGHT_CENTER, sz, bold(12.5), lerp_color(theme.text_dim, theme.text, h));
+            p.text(
+                Pos2::new(rr.right() - 12.0, rr.center().y - 1.0),
+                Align2::RIGHT_CENTER,
+                sz,
+                bold(12.5),
+                lerp_color(theme.text_dim, theme.text, h),
+            );
             if resp.drag_started() && !matches!(r.kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
                 let at = resp.interact_pointer_pos().unwrap_or(rr.center());
                 self.begin_drag(si, r.node, r.color, at);
@@ -812,7 +877,13 @@ let panel_bottom=body.bottom()-16.0;
             let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.1);
             let p = ui.painter();
             p.rect_filled(rr, cr(8.0), with_alpha(theme.surface_hi, h));
-            p.text(Pos2::new(rr.left() + 30.0, rr.center().y), Align2::LEFT_CENTER, trf("{count} more items…", &[("count", &fmt_count(n as u64))]), font(13.0), theme.text_dim);
+            p.text(
+                Pos2::new(rr.left() + 30.0, rr.center().y),
+                Align2::LEFT_CENTER,
+                trf("{count} more items…", &[("count", &fmt_count(n as u64))]),
+                font(13.0),
+                theme.text_dim,
+            );
             p.text(Pos2::new(rr.right() - 12.0, rr.center().y), Align2::RIGHT_CENTER, fmt_size(rest), bold(12.5), theme.text_dim);
             if resp.clicked() {
                 self.sessions[si].navigate(v);
@@ -821,7 +892,13 @@ let panel_bottom=body.bottom()-16.0;
         }
         if rows.is_empty() {
             let p = ui.painter();
-            p.text(Pos2::new(inner.center().x, top + 40.0), Align2::CENTER_CENTER, if self.sessions[si].is_scanning() { tr("Scanning…") } else { tr("Empty") }, font(13.0), theme.text_faint);
+            p.text(
+                Pos2::new(inner.center().x, top + 40.0),
+                Align2::CENTER_CENTER,
+                if self.sessions[si].is_scanning() { tr("Scanning…") } else { tr("Empty") },
+                font(13.0),
+                theme.text_faint,
+            );
         }
 
         // footer
@@ -830,7 +907,11 @@ let panel_bottom=body.bottom()-16.0;
         p.line_segment([Pos2::new(inner.left(), fy - 6.0), Pos2::new(inner.right(), fy - 6.0)], Stroke::new(1.0, with_alpha(theme.stroke, 0.7)));
         if is_root_volume {
             if let Target::Volume(v) = &self.sessions[si].target {
-                let free = if crate::scan::demo::enabled() { v.available } else { crate::scan::platform::volume_space(std::path::Path::new(&v.mount)).map(|x| x.1).unwrap_or(v.available) };
+                let free = if crate::scan::demo::enabled() {
+                    v.available
+                } else {
+                    crate::scan::platform::volume_space(std::path::Path::new(&v.mount)).map(|x| x.1).unwrap_or(v.available)
+                };
                 let collected = self.sessions[si].collected_size();
                 p.circle_filled(Pos2::new(inner.left() + 8.0, fy + 10.0), 4.0, theme.text_dim);
                 p.text(Pos2::new(inner.left() + 22.0, fy + 10.0), Align2::LEFT_CENTER, tr("Free space"), font(13.0), theme.text_dim);
@@ -892,7 +973,11 @@ let panel_bottom=body.bottom()-16.0;
             widgets::glow(p, r.center(), r.width() * 0.6, with_alpha(theme.warn, (0.04 + 0.04 * pulse) * dg + 0.1 * ov));
         }
         widgets::shadow(p, r, 12.0, 0.7, &theme);
-        p.rect_filled(r, cr(12.0), lerp_color(lerp_color(theme.surface_hi, lighten(theme.surface_hi, 0.04), h), lerp_color(theme.surface_hi, theme.warn, 0.35), ov));
+        p.rect_filled(
+            r,
+            cr(12.0),
+            lerp_color(lerp_color(theme.surface_hi, lighten(theme.surface_hi, 0.04), h), lerp_color(theme.surface_hi, theme.warn, 0.35), ov),
+        );
         let border = lerp_color(with_alpha(theme.stroke, 0.8), theme.warn, dg);
         p.rect_stroke(r, cr(12.0), Stroke::new(1.0 + dg, border), egui::StrokeKind::Inside);
         let tx = r.left() + 20.0;
@@ -902,10 +987,25 @@ let panel_bottom=body.bottom()-16.0;
             p.text(Pos2::new(tx, r.center().y), Align2::LEFT_CENTER, m, font(12.5), if dragging { theme.warn } else { theme.text_dim });
         } else {
             p.text(Pos2::new(tx, r.center().y - 8.0), Align2::LEFT_CENTER, fmt_size(size), display(16.0), theme.text);
-            p.text(Pos2::new(tx, r.center().y + 11.0), Align2::LEFT_CENTER, if count == 1 { tr("collected · 1 item").to_string() } else { trf("collected · {count} items", &[("count", &count)]) }, font(11.5), theme.text_dim);
+            p.text(
+                Pos2::new(tx, r.center().y + 11.0),
+                Align2::LEFT_CENTER,
+                if count == 1 { tr("collected · 1 item").to_string() } else { trf("collected · {count} items", &[("count", &count)]) },
+                font(11.5),
+                theme.text_dim,
+            );
         }
         let btn = Rect::from_min_size(Pos2::new(r.right() - 112.0, r.center().y - 16.0), Vec2::new(100.0, 32.0));
-        let del = widgets::button_ex(ui, btn, id.with("del"), "Review…", Some(Icon::Trash), BtnStyle::Danger, &theme, count > 0 && !deleting && self.sessions[si].live_progress().is_none());
+        let del = widgets::button_ex(
+            ui,
+            btn,
+            id.with("del"),
+            "Review…",
+            Some(Icon::Trash),
+            BtnStyle::Danger,
+            &theme,
+            count > 0 && !deleting && self.sessions[si].live_progress().is_none(),
+        );
         if del.clicked() {
             self.open_delete_confirm(si);
         }
@@ -944,15 +1044,30 @@ let panel_bottom=body.bottom()-16.0;
                 close = true;
             }
             for (k, (node, label, size, path)) in items.iter().take(8).enumerate() {
-                let rr = Rect::from_min_size(Pos2::new(resp_rect.left() + 8.0, resp_rect.top() + 40.0 + k as f32 * row_h), Vec2::new(resp_rect.width() - 16.0, row_h - 4.0));
+                let rr = Rect::from_min_size(
+                    Pos2::new(resp_rect.left() + 8.0, resp_rect.top() + 40.0 + k as f32 * row_h),
+                    Vec2::new(resp_rect.width() - 16.0, row_h - 4.0),
+                );
                 let id = Id::new(("bin-row", *node));
                 let resp = ui.interact(rr, id, Sense::hover());
                 let hh = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.1);
                 let p = ui.painter();
                 p.rect_filled(rr, cr(10.0), with_alpha(theme.surface, hh));
                 let lw = rr.width() - 140.0;
-                p.text(Pos2::new(rr.left() + 12.0, rr.top() + 12.0), Align2::LEFT_CENTER, widgets::truncate(p, label, &bold(12.5), lw), bold(12.5), theme.text);
-                p.text(Pos2::new(rr.left() + 12.0, rr.top() + 27.0), Align2::LEFT_CENTER, widgets::truncate(p, path, &font(10.5), lw), font(10.5), theme.text_faint);
+                p.text(
+                    Pos2::new(rr.left() + 12.0, rr.top() + 12.0),
+                    Align2::LEFT_CENTER,
+                    widgets::truncate(p, label, &bold(12.5), lw),
+                    bold(12.5),
+                    theme.text,
+                );
+                p.text(
+                    Pos2::new(rr.left() + 12.0, rr.top() + 27.0),
+                    Align2::LEFT_CENTER,
+                    widgets::truncate(p, path, &font(10.5), lw),
+                    font(10.5),
+                    theme.text_faint,
+                );
                 p.text(Pos2::new(rr.right() - 44.0, rr.center().y), Align2::RIGHT_CENTER, fmt_size(*size), bold(12.5), theme.text_dim);
                 let x = Rect::from_center_size(Pos2::new(rr.right() - 20.0, rr.center().y), Vec2::splat(24.0));
                 if widgets::icon_button(ui, x, id.with("x"), Icon::Close, &theme, true).clicked() {
@@ -987,11 +1102,17 @@ let panel_bottom=body.bottom()-16.0;
     pub fn open_delete_nodes(&mut self, si: usize, nodes: Vec<u32>) {
         let s = &self.sessions[si];
         let t = s.tree.read().unwrap();
-        if !t.source.is_local() || s.is_scanning() || s.is_rescanning() || s.delete.is_some(){return}
-        let nodes=nodes.into_iter().filter(|&id|t.is_alive(id)&&id!=t.root&&matches!(t.get(id).kind,Kind::Dir|Kind::File)).map(|id|(id,t.path(id),t.get(id).kind==Kind::Dir,t.get(id).size,t.get(id).file_id)).collect();
+        if !t.source.is_local() || s.is_scanning() || s.is_rescanning() || s.delete.is_some() {
+            return;
+        }
+        let nodes = nodes
+            .into_iter()
+            .filter(|&id| t.is_alive(id) && id != t.root && matches!(t.get(id).kind, Kind::Dir | Kind::File))
+            .map(|id| (id, t.path(id), t.get(id).kind == Kind::Dir, t.get(id).size, t.get(id).file_id))
+            .collect();
         drop(t);
-        self.bin_open=false;
-        self.review(Some(si),crate::delete::Selection::Nodes(nodes));
+        self.bin_open = false;
+        self.review(Some(si), crate::delete::Selection::Nodes(nodes));
     }
 
     pub fn context_menu_ui(&mut self, ctx: &egui::Context) {
@@ -1024,7 +1145,7 @@ let panel_bottom=body.bottom()-16.0;
         if kind == Kind::Dir && !s.is_scanning() && !s.is_rescanning() {
             items.push((tr("Rescan"), Icon::Refresh, 5));
         }
-        if node!=0 && !matches!(kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
+        if node != 0 && !matches!(kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
             items.push((tr("Collect for deletion"), Icon::Acorn, 4));
         }
         if items.is_empty() {
@@ -1035,7 +1156,10 @@ let panel_bottom=body.bottom()-16.0;
         // as wide as the longest label (translations run long), within the
         // usual width and what the window allows; a label longer still is
         // shortened with an ellipsis
-        let widest = items.iter().map(|(label, ..)| ctx.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font(13.0), Color32::WHITE).size().x)).fold(0.0, f32::max);
+        let widest = items
+            .iter()
+            .map(|(label, ..)| ctx.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font(13.0), Color32::WHITE).size().x))
+            .fold(0.0, f32::max);
         let w = ctx_menu_width(widest, screen.width());
         let h = items.len() as f32 * 32.0 + 44.0;
         let mut origin = pos;
@@ -1060,9 +1184,20 @@ let panel_bottom=body.bottom()-16.0;
                 let hh = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.08);
                 let p = ui.painter();
                 p.rect_filled(rr, cr(8.0), with_alpha(theme.accent, 0.85 * hh));
-                widgets::draw_icon(p, *icon, Rect::from_center_size(Pos2::new(rr.left() + 16.0, rr.center().y), Vec2::splat(14.0)), lerp_color(theme.text_dim, Color32::WHITE, hh));
+                widgets::draw_icon(
+                    p,
+                    *icon,
+                    Rect::from_center_size(Pos2::new(rr.left() + 16.0, rr.center().y), Vec2::splat(14.0)),
+                    lerp_color(theme.text_dim, Color32::WHITE, hh),
+                );
                 let label = widgets::truncate(p, label, &font(13.0), w - CTX_LABEL_SPACE);
-                p.text(Pos2::new(rr.left() + 34.0, rr.center().y), Align2::LEFT_CENTER, label, font(13.0), lerp_color(theme.text, Color32::WHITE, hh));
+                p.text(
+                    Pos2::new(rr.left() + 34.0, rr.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    font(13.0),
+                    lerp_color(theme.text, Color32::WHITE, hh),
+                );
                 if resp.clicked() {
                     chosen = Some(*act);
                 }

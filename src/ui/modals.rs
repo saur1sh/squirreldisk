@@ -3,17 +3,19 @@
 use super::app::{App, Modal};
 use super::theme::{lerp_color, with_alpha, Theme};
 use super::widgets::{self, bold, cr, display, font, BtnStyle, Icon};
-use crate::delete::{Review,Selection,DeleteProgress};
-use std::sync::{Arc,atomic::AtomicBool,mpsc::Receiver};
-pub struct ReviewDialog{
-    session:Option<usize>,
-    pending:Receiver<Review>,
-    review:Option<Review>,
-    cancel:Arc<AtomicBool>,
-    enabled:bool,
+use crate::delete::{DeleteProgress, Review, Selection};
+use std::sync::{atomic::AtomicBool, mpsc::Receiver, Arc};
+pub struct ReviewDialog {
+    session: Option<usize>,
+    pending: Receiver<Review>,
+    review: Option<Review>,
+    cancel: Arc<AtomicBool>,
+    enabled: bool,
 }
-impl Drop for ReviewDialog{
-    fn drop(&mut self){self.cancel.store(true,Ordering::Relaxed);}
+impl Drop for ReviewDialog {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 use crate::i18n::{tr, trf};
 use crate::sound::Sfx;
@@ -76,8 +78,8 @@ impl App {
         let Some(modal) = self.modal.take() else { return };
         let keep = match modal {
             Modal::Settings => self.settings_modal(ctx),
-Modal::Review(d)=>self.review_modal(ctx,d),
-Modal::Deleting{session,job}=>self.progress_modal(ctx,session,job),
+            Modal::Review(d) => self.review_modal(ctx, d),
+            Modal::Deleting { session, job } => self.progress_modal(ctx, session, job),
             Modal::Error { title: t, message } => self.error_modal(ctx, t, message),
         };
         // a modal may have opened another one
@@ -95,7 +97,11 @@ Modal::Deleting{session,job}=>self.progress_modal(ctx,session,job),
             let b = Rect::from_min_size(Pos2::new(card.right() - 128.0, card.bottom() - 60.0), Vec2::new(100.0, 36.0));
             close = widgets::button(ui, b, Id::new("err-ok"), tr("OK"), None, BtnStyle::Primary, &theme).clicked();
         });
-        if close || bd { None } else { Some(Modal::Error { title: t, message }) }
+        if close || bd {
+            None
+        } else {
+            Some(Modal::Error { title: t, message })
+        }
     }
 
     fn settings_modal(&mut self, ctx: &egui::Context) -> Option<Modal> {
@@ -232,7 +238,8 @@ y+=wrapped(ui,Pos2::new(x0,y),w,"The full license is included in Contents/Resour
                 let track = Rect::from_min_max(Pos2::new(card.right() - 11.0, body.top() + 4.0), Pos2::new(card.right() - 6.0, body.bottom() - 4.0));
                 let thumb_h = (track.height() * body.height() / content_h).max(28.0);
                 let t = scroll / max_scroll;
-                let thumb = Rect::from_min_size(Pos2::new(track.left(), track.top() + (track.height() - thumb_h) * t), Vec2::new(track.width(), thumb_h));
+                let thumb =
+                    Rect::from_min_size(Pos2::new(track.left(), track.top() + (track.height() - thumb_h) * t), Vec2::new(track.width(), thumb_h));
                 let resp = ui.interact(thumb.expand2(Vec2::new(4.0, 0.0)), Id::new("settings-scroll"), Sense::drag());
                 if resp.dragged() {
                     scroll = (scroll + resp.drag_delta().y * max_scroll / (track.height() - thumb_h).max(1.0)).clamp(0.0, max_scroll);
@@ -245,11 +252,11 @@ y+=wrapped(ui,Pos2::new(x0,y),w,"The full license is included in Contents/Resour
             let y = card.bottom() - 62.0;
             let p = ui.painter();
             p.line_segment([Pos2::new(x0, y), Pos2::new(x0 + w, y)], Stroke::new(1.0, with_alpha(theme.stroke, 0.7)));
-let mut line=format!("SquirrelDisk Offline  ·  v{}",env!("CARGO_PKG_VERSION"));
+            let mut line = format!("SquirrelDisk Offline  ·  v{}", env!("CARGO_PKG_VERSION"));
             if let Some(e) = &gl_error {
                 line = format!("{line}  ·  {}", trf("CPU renderer ({reason})", &[("reason", e)]));
             }
-let line=widgets::truncate(p,&line,&font(12.0),w);
+            let line = widgets::truncate(p, &line, &font(12.0), w);
             p.text(Pos2::new(x0, y + 26.0), Align2::LEFT_CENTER, line, font(12.0), theme.text_dim);
             if picker {
                 // grid of languages drawn over the settings card
@@ -332,100 +339,156 @@ let line=widgets::truncate(p,&line,&font(12.0),w);
         if changed {
             self.settings.save();
         }
-        if close || bd { None } else { Some(Modal::Settings) }
+        if close || bd {
+            None
+        } else {
+            Some(Modal::Settings)
+        }
     }
 
-pub(super) fn review(&mut self,session:Option<usize>,selection:Selection){
-        if self.modal.is_some()||crate::scan::demo::enabled(){return}
-        let (tx,pending)=std::sync::mpsc::channel();
-        let cancel=Arc::new(AtomicBool::new(false));
-        let stop=cancel.clone();
-        std::thread::spawn(move||{let _=tx.send(Review::prepare(selection,&stop));});
-        self.open_modal(Modal::Review(ReviewDialog{session,pending,review:None,cancel,enabled:false}));
+    pub(super) fn review(&mut self, session: Option<usize>, selection: Selection) {
+        if self.modal.is_some() || crate::scan::demo::enabled() {
+            return;
+        }
+        let (tx, pending) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Review::prepare(selection, &stop));
+        });
+        self.open_modal(Modal::Review(ReviewDialog { session, pending, review: None, cancel, enabled: false }));
     }
-    fn review_modal(&mut self,ctx:&egui::Context,mut d:ReviewDialog)->Option<Modal>{
-        if d.review.is_none(){
-            match d.pending.try_recv(){
-                Ok(r)=>d.review=Some(r),
-                Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(70)),
-                Err(_)=>return Some(Modal::Error{title:"Cleanup stopped".into(),message:"Could not review the selection.".into()})
+    fn review_modal(&mut self, ctx: &egui::Context, mut d: ReviewDialog) -> Option<Modal> {
+        if d.review.is_none() {
+            match d.pending.try_recv() {
+                Ok(r) => d.review = Some(r),
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(70)),
+                Err(_) => return Some(Modal::Error { title: "Cleanup stopped".into(), message: "Could not review the selection.".into() }),
             }
         }
-        let theme=&self.theme;
-        let mut close=false;
-        let mut confirm=false;
-        let bd=modal_frame(ctx,self.modal_opened,Vec2::new(690.0,540.0),theme,|ui,card|{
-            let count=d.review.as_ref().map_or(0,Review::count);
-            let subtitle=if d.session.is_none(){"Each file must match the retained copy byte for byte."}else{"Folders include all their contents. Trash retains files until emptied."};
-            title(ui,card,&format!("Review before moving to Trash  ·  {count}"),Some(subtitle),theme);
-            let body=card.shrink2(Vec2::new(28.0,100.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body),|ui|{
-                egui::ScrollArea::vertical().id_salt("review-items").max_height(body.height()).show(ui,|ui|{
-                    if let Some(r)=&d.review{
-                        if count==0{ui.colored_label(theme.warn,"No eligible files. Nothing will be moved.");}
-                        for text in r.lines(){
+        let theme = &self.theme;
+        let mut close = false;
+        let mut confirm = false;
+        let bd = modal_frame(ctx, self.modal_opened, Vec2::new(690.0, 540.0), theme, |ui, card| {
+            let count = d.review.as_ref().map_or(0, Review::count);
+            let subtitle = if d.session.is_none() {
+                "Each file must match the retained copy byte for byte."
+            } else {
+                "Folders include all their contents. Trash retains files until emptied."
+            };
+            title(ui, card, &format!("Review before moving to Trash  ·  {count}"), Some(subtitle), theme);
+            let body = card.shrink2(Vec2::new(28.0, 100.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                egui::ScrollArea::vertical().id_salt("review-items").max_height(body.height()).show(ui, |ui| {
+                    if let Some(r) = &d.review {
+                        if count == 0 {
+                            ui.colored_label(theme.warn, "No eligible files. Nothing will be moved.");
+                        }
+                        for text in r.lines() {
                             ui.add(egui::Label::new(egui::RichText::new(text).color(theme.text)).wrap());
                             ui.separator();
                         }
-                    }else{ui.colored_label(theme.text,"Checking files and protected folders…");}
+                    } else {
+                        ui.colored_label(theme.text, "Checking files and protected folders…");
+                    }
                 });
             });
-            if count>0 {
-                let check=Rect::from_min_size(Pos2::new(body.left(),card.bottom()-92.0),Vec2::new(body.width(),24.0));
-                widgets::checkbox(ui,check,Id::new("allow-trash"),&mut d.enabled,"Allow this move to Trash after reviewing the paths above",theme);
+            if count > 0 {
+                let check = Rect::from_min_size(Pos2::new(body.left(), card.bottom() - 92.0), Vec2::new(body.width(), 24.0));
+                widgets::checkbox(
+                    ui,
+                    check,
+                    Id::new("allow-trash"),
+                    &mut d.enabled,
+                    "Allow this move to Trash after reviewing the paths above",
+                    theme,
+                );
             }
-            let b=Rect::from_min_size(Pos2::new(body.right()-170.0,card.bottom()-56.0),Vec2::new(170.0,36.0));
-            close=widgets::button(ui,b.translate(Vec2::new(-184.0,0.0)),Id::new("cancel-trash"),tr("Cancel"),None,BtnStyle::Subtle,theme).clicked();
-            confirm=widgets::button_ex(ui,b,Id::new("confirm-trash"),tr("Move to Trash"),Some(Icon::Trash),BtnStyle::Danger,theme,d.enabled && count>0).clicked();
+            let b = Rect::from_min_size(Pos2::new(body.right() - 170.0, card.bottom() - 56.0), Vec2::new(170.0, 36.0));
+            close = widgets::button(ui, b.translate(Vec2::new(-184.0, 0.0)), Id::new("cancel-trash"), tr("Cancel"), None, BtnStyle::Subtle, theme)
+                .clicked();
+            confirm = widgets::button_ex(
+                ui,
+                b,
+                Id::new("confirm-trash"),
+                tr("Move to Trash"),
+                Some(Icon::Trash),
+                BtnStyle::Danger,
+                theme,
+                d.enabled && count > 0,
+            )
+            .clicked();
         });
-        if close||bd||ctx.input(|i|i.key_pressed(egui::Key::Escape)){return None}
-        if confirm{
-            let approved=d.review.take()?.confirm(d.enabled,confirm)?;
-            let session=d.session;
-            let slot=match session{Some(si)=>&mut self.sessions.get_mut(si)?.delete,None=>&mut self.dupes.as_mut()?.removing};
-            if slot.is_some(){return None}
-            let job=approved.start();
-            *slot=Some(job.clone());
-            return Some(Modal::Deleting{session,job})
+        if close || bd || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return None;
+        }
+        if confirm {
+            let approved = d.review.take()?.confirm(d.enabled, confirm)?;
+            let session = d.session;
+            let slot = match session {
+                Some(si) => &mut self.sessions.get_mut(si)?.delete,
+                None => &mut self.dupes.as_mut()?.removing,
+            };
+            if slot.is_some() {
+                return None;
+            }
+            let job = approved.start();
+            *slot = Some(job.clone());
+            return Some(Modal::Deleting { session, job });
         }
         Some(Modal::Review(d))
     }
-    fn progress_modal(&mut self,ctx:&egui::Context,session:Option<usize>,job:Arc<DeleteProgress>)->Option<Modal>{
-        let theme=&self.theme;
-        let finished=job.finished.load(Ordering::Acquire);
-        let mut close=false;
-        modal_frame(ctx,self.modal_opened,Vec2::new(600.0,390.0),theme,|ui,card|{
-            let done=job.done.load(Ordering::Relaxed);
-            let total=job.total.load(Ordering::Relaxed);
-            let errors=job.errors.lock().unwrap();
-            let moved=done.saturating_sub(errors.len() as u64);
-            let sub=format!("{moved} of {total} moved  ·  {} in Trash",fmt_size(job.freed.load(Ordering::Relaxed)));
-            title(ui,card,if finished{"Trash summary"}else{"Checking and moving files…"},Some(&sub),theme);
-            let body=card.shrink2(Vec2::new(28.0,100.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body),|ui|{
-                egui::ScrollArea::vertical().max_height(body.height()).show(ui,|ui|{
-                    if job.cancel.load(Ordering::Relaxed){ui.colored_label(theme.warn,"Stopped. Previous moves remain in Trash.");}
-                    for e in errors.iter(){ui.colored_label(theme.warn,e);}
-                    ui.colored_label(theme.text_dim,"Use Finder to restore items from Trash. Space stays in use until Trash is emptied.");
+    fn progress_modal(&mut self, ctx: &egui::Context, session: Option<usize>, job: Arc<DeleteProgress>) -> Option<Modal> {
+        let theme = &self.theme;
+        let finished = job.finished.load(Ordering::Acquire);
+        let mut close = false;
+        modal_frame(ctx, self.modal_opened, Vec2::new(600.0, 390.0), theme, |ui, card| {
+            let done = job.done.load(Ordering::Relaxed);
+            let total = job.total.load(Ordering::Relaxed);
+            let errors = job.errors.lock().unwrap();
+            let moved = done.saturating_sub(errors.len() as u64);
+            let sub = format!("{moved} of {total} moved  ·  {} in Trash", fmt_size(job.freed.load(Ordering::Relaxed)));
+            title(ui, card, if finished { "Trash summary" } else { "Checking and moving files…" }, Some(&sub), theme);
+            let body = card.shrink2(Vec2::new(28.0, 100.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                egui::ScrollArea::vertical().max_height(body.height()).show(ui, |ui| {
+                    if job.cancel.load(Ordering::Relaxed) {
+                        ui.colored_label(theme.warn, "Stopped. Previous moves remain in Trash.");
+                    }
+                    for e in errors.iter() {
+                        ui.colored_label(theme.warn, e);
+                    }
+                    ui.colored_label(theme.text_dim, "Use Finder to restore items from Trash. Space stays in use until Trash is emptied.");
                 });
             });
-            let b=Rect::from_min_size(Pos2::new(body.right()-140.0,card.bottom()-64.0),Vec2::new(140.0,36.0));
-            if widgets::button(ui,b,Id::new("trash-finish"),if finished{tr("Close")}else{tr("Stop")},None,BtnStyle::Primary,theme).clicked(){
-                if finished{close=true;}else{job.cancel.store(true,Ordering::Relaxed);}
+            let b = Rect::from_min_size(Pos2::new(body.right() - 140.0, card.bottom() - 64.0), Vec2::new(140.0, 36.0));
+            if widgets::button(ui, b, Id::new("trash-finish"), if finished { tr("Close") } else { tr("Stop") }, None, BtnStyle::Primary, theme)
+                .clicked()
+            {
+                if finished {
+                    close = true;
+                } else {
+                    job.cancel.store(true, Ordering::Relaxed);
+                }
             }
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        if close{
-            if let Some(si)=session{
-                let s=self.sessions.get_mut(si)?;
-                let mut t=s.tree.write().unwrap();
-                for id in job.completed.lock().unwrap().drain(..){t.remove(id);}
-                s.collector.retain(|&id|t.is_alive(id));
-                s.delete=None;
-            }else if let Some(d)=&mut self.dupes{d.poll();d.removing=None;}
-            return None
+        if close {
+            if let Some(si) = session {
+                let s = self.sessions.get_mut(si)?;
+                let mut t = s.tree.write().unwrap();
+                for id in job.completed.lock().unwrap().drain(..) {
+                    t.remove(id);
+                }
+                s.collector.retain(|&id| t.is_alive(id));
+                s.delete = None;
+            } else if let Some(d) = &mut self.dupes {
+                d.poll();
+                d.removing = None;
+            }
+            return None;
         }
-        Some(Modal::Deleting{session,job})
+        Some(Modal::Deleting { session, job })
     }
 }
 
@@ -470,10 +533,19 @@ fn theme_swatch(ui: &mut Ui, r: Rect, t: &Theme, selected: bool, time: f64) -> e
     // fake UI lines
     for k in 0..3 {
         let y = rr.top() + 18.0 + k as f32 * 10.0;
-        p.rect_filled(Rect::from_min_size(Pos2::new(rr.left() + 62.0, y), Vec2::new(rr.width() - 76.0 - k as f32 * 8.0, 4.0)), cr(2.0), with_alpha(t.text_dim, 0.5));
+        p.rect_filled(
+            Rect::from_min_size(Pos2::new(rr.left() + 62.0, y), Vec2::new(rr.width() - 76.0 - k as f32 * 8.0, 4.0)),
+            cr(2.0),
+            with_alpha(t.text_dim, 0.5),
+        );
     }
     p.text(Pos2::new(rr.left() + 10.0, rr.bottom() - 13.0), Align2::LEFT_CENTER, t.name, bold(11.5), t.text);
-    p.rect_stroke(rr, cr(12.0), Stroke::new(1.0 + 1.5 * s, lerp_color(with_alpha(t.stroke, 0.8), t.accent, s.max(h * 0.5))), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rr,
+        cr(12.0),
+        Stroke::new(1.0 + 1.5 * s, lerp_color(with_alpha(t.stroke, 0.8), t.accent, s.max(h * 0.5))),
+        egui::StrokeKind::Inside,
+    );
     resp
 }
 

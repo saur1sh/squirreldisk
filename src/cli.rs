@@ -24,10 +24,12 @@ Options for scan:
   squirreldisk-offline --help
 ";
 
-pub fn absolute(path:&std::path::Path)->PathBuf {
-    let p=std::path::absolute(path).unwrap_or_default();
-    for alias in ["/tmp","/var"] {
-        if let Ok(rest)=p.strip_prefix(alias) {return PathBuf::from(format!("/private{alias}")).join(rest)}
+pub fn absolute(path: &std::path::Path) -> PathBuf {
+    let p = std::path::absolute(path).unwrap_or_default();
+    for alias in ["/tmp", "/var"] {
+        if let Ok(rest) = p.strip_prefix(alias) {
+            return PathBuf::from(format!("/private{alias}")).join(rest);
+        }
     }
     p
 }
@@ -87,9 +89,8 @@ impl Options {
         let mut path = None;
         let mut it = args.iter();
         while let Some(a) = it.next() {
-            let mut number = |name: &str| -> Result<usize, String> {
-                it.next().and_then(|v| v.parse().ok()).ok_or_else(|| format!("{name} needs a number"))
-            };
+            let mut number =
+                |name: &str| -> Result<usize, String> { it.next().and_then(|v| v.parse().ok()).ok_or_else(|| format!("{name} needs a number")) };
             match a.as_str() {
                 "-d" | "--depth" => o.depth = number(a)?,
                 "-n" | "--top" => o.top = number(a)?,
@@ -105,9 +106,12 @@ impl Options {
 }
 
 fn scan(mut o: Options) -> i32 {
-    let path=absolute(&o.path);
-    if !crate::storage::folder(&path) { eprintln!("{}",crate::storage::SKIP);return 1; }
-    o.path=path.clone();
+    let path = absolute(&o.path);
+    if !crate::storage::folder(&path) {
+        eprintln!("{}", crate::storage::SKIP);
+        return 1;
+    }
+    o.path = path.clone();
     let started = Instant::now();
     let handle = local::start(path.clone(), path.to_string_lossy().into_owned());
     let p = &handle.progress;
@@ -121,9 +125,14 @@ fn scan(mut o: Options) -> i32 {
     if live {
         eprint!("\r\x1b[2K");
     }
-    if let Some(error)=p.error.lock().unwrap().as_ref(){eprintln!("{error}");return 1;}
-    let skipped=p.errors.load(Ordering::Relaxed);
-    if skipped>0 {eprintln!("Skipped {skipped} inaccessible or unavailable entries.");}
+    if let Some(error) = p.error.lock().unwrap().as_ref() {
+        eprintln!("{error}");
+        return 1;
+    }
+    let skipped = p.errors.load(Ordering::Relaxed);
+    if skipped > 0 {
+        eprintln!("Skipped {skipped} inaccessible or unavailable entries.");
+    }
     let tree = handle.tree.read().unwrap();
     let text = render(&tree, tree.root, &o, &format!("{:.1}s", started.elapsed().as_secs_f32()));
     let mut out = std::io::stdout().lock();
@@ -183,7 +192,13 @@ fn print_children(out: &mut impl Write, tree: &Tree, id: u32, o: &Options, depth
     for (k, &c) in kids.iter().enumerate() {
         let n = tree.get(c);
         let last = k + 1 == rows;
-        let branch = if depth == 1 { "" } else if last { "└─ " } else { "├─ " };
+        let branch = if depth == 1 {
+            ""
+        } else if last {
+            "└─ "
+        } else {
+            "├─ "
+        };
         let pct = n.size as f64 * 100.0 / total as f64;
         let _ = writeln!(out, "{:>9} {:>4.0}%  {indent}{branch}{}", fmt_size(n.size), pct, label(tree, c));
         if depth < o.depth && tree.can_enter(c) {

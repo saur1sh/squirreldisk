@@ -30,8 +30,12 @@ impl Media {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         match ext.as_str() {
             "jpg" | "jpeg" | "heic" | "heif" | "png" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "avif" | "jxl" => Media::Photo,
-            "arw" | "cr2" | "cr3" | "nef" | "nrw" | "raf" | "orf" | "rw2" | "dng" | "pef" | "srw" | "x3f" | "3fr" | "iiq" | "erf" | "rwl" => Media::Raw,
-            "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "3gp" | "webm" | "insv" | "braw" | "r3d" | "mxf" | "wmv" | "mpg" | "mpeg" => Media::Video,
+            "arw" | "cr2" | "cr3" | "nef" | "nrw" | "raf" | "orf" | "rw2" | "dng" | "pef" | "srw" | "x3f" | "3fr" | "iiq" | "erf" | "rwl" => {
+                Media::Raw
+            }
+            "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "3gp" | "webm" | "insv" | "braw" | "r3d" | "mxf" | "wmv" | "mpg" | "mpeg" => {
+                Media::Video
+            }
             "wav" | "mp3" | "aac" | "m4a" | "flac" | "aif" | "aiff" | "ogg" | "opus" | "wma" => Media::Audio,
             _ => Media::Other,
         }
@@ -42,7 +46,19 @@ impl Media {
 /// are listed, so copies elsewhere are found, but never removed from inside,
 /// which would break the library.
 pub fn in_library(path: &str) -> bool {
-    const LIBS: &[&str] = &[".photoslibrary", ".fcpbundle", ".imovielibrary", ".musiclibrary", ".tvlibrary", ".aplibrary", ".lrdata", ".cocatalog", ".logicx", ".band", ".dvdmedia"];
+    const LIBS: &[&str] = &[
+        ".photoslibrary",
+        ".fcpbundle",
+        ".imovielibrary",
+        ".musiclibrary",
+        ".tvlibrary",
+        ".aplibrary",
+        ".lrdata",
+        ".cocatalog",
+        ".logicx",
+        ".band",
+        ".dvdmedia",
+    ];
     path.split(['/', '\\']).any(|c| {
         let c = c.to_ascii_lowercase();
         LIBS.iter().any(|l| c.ends_with(l))
@@ -74,8 +90,8 @@ pub struct Copy {
     /// Last modified, as (year, month, day).
     pub modified: (u16, u8, u8),
     /// Last modified, in seconds since the epoch (0: unknown).
-    pub mtime:(i64,i64),
-    pub identity:(u64,u64),
+    pub mtime: (i64, i64),
+    pub identity: (u64, u64),
     /// Chosen for removal.
     pub marked: bool,
     /// Matches an "always keep" rule.
@@ -89,7 +105,7 @@ pub struct Copy {
 impl Copy {
     pub fn new(path: String, place: usize, modified: (u16, u8, u8)) -> Copy {
         let locked = in_library(&path);
-        Copy { path, place, modified, identity:(0,0), mtime:(0,0), marked: false, protected: false, locked, shares: false }
+        Copy { path, place, modified, identity: (0, 0), mtime: (0, 0), marked: false, protected: false, locked, shares: false }
     }
     pub fn name(&self) -> &str {
         self.path.rsplit_once(['/', '\\']).map(|(_, n)| n).unwrap_or(&self.path)
@@ -235,9 +251,7 @@ fn glob(p: &[char], s: &[char]) -> bool {
     match p.first() {
         None => s.is_empty(),
         // `**/` is any number of whole folders, none included
-        Some('*') if p.get(1) == Some(&'*') && p.get(2) == Some(&'/') => {
-            (0..=s.len()).any(|i| (i == 0 || s[i - 1] == '/') && glob(&p[3..], &s[i..]))
-        }
+        Some('*') if p.get(1) == Some(&'*') && p.get(2) == Some(&'/') => (0..=s.len()).any(|i| (i == 0 || s[i - 1] == '/') && glob(&p[3..], &s[i..])),
         Some('*') if p.get(1) == Some(&'*') => (0..=s.len()).any(|i| glob(&p[2..], &s[i..])),
         Some('*') => (0..=s.len()).take_while(|i| *i == 0 || s[i - 1] != '/').any(|i| glob(&p[1..], &s[i..])),
         Some('?') => s.first().is_some_and(|c| *c != '/') && glob(&p[1..], &s[1..]),
@@ -330,18 +344,126 @@ pub mod mock {
 
     fn kinds() -> Vec<Kind> {
         vec![
-            Kind { media: Media::Photo, name: |r| format!("IMG_{:04}.HEIC", r.range(1000, 9999)), ext: "HEIC", size: (2 * MB, 5 * MB), dims: Some((4032, 3024)), duration: None, device: Some("iPhone 15 Pro"), weight: 10 },
-            Kind { media: Media::Raw, name: |r| format!("DSC{:05}.ARW", r.range(1000, 99999)), ext: "ARW", size: (24 * MB, 49 * MB), dims: Some((6000, 4000)), duration: None, device: Some("Sony α7 IV"), weight: 8 },
-            Kind { media: Media::Raw, name: |r| format!("_MG_{:04}.CR3", r.range(1000, 9999)), ext: "CR3", size: (22 * MB, 38 * MB), dims: Some((6000, 4000)), duration: None, device: Some("Canon EOS R6"), weight: 4 },
-            Kind { media: Media::Photo, name: |r| format!("PXL_202406{:02}_{:06}.jpg", r.range(1, 28), r.range(100000, 999999)), ext: "JPG", size: (3 * MB, 7 * MB), dims: Some((4080, 3072)), duration: None, device: Some("Pixel 8"), weight: 5 },
-            Kind { media: Media::Photo, name: |r| format!("Screenshot 2024-06-{:02} at {}.{:02}.png", r.range(1, 28), r.range(9, 22), r.range(0, 59)), ext: "PNG", size: (MB / 2, 4 * MB), dims: Some((3024, 1964)), duration: None, device: None, weight: 3 },
-            Kind { media: Media::Video, name: |r| format!("GX01{:04}.MP4", r.range(1000, 9999)), ext: "MP4", size: (900 * MB, 4000 * MB), dims: Some((3840, 2160)), duration: Some((40, 520)), device: Some("GoPro HERO12"), weight: 4 },
-            Kind { media: Media::Video, name: |r| format!("C{:04}.MP4", r.range(1, 999)), ext: "MP4", size: (1500 * MB, 9000 * MB), dims: Some((3840, 2160)), duration: Some((30, 900)), device: Some("Sony FX3"), weight: 3 },
-            Kind { media: Media::Video, name: |r| format!("IMG_{:04}.MOV", r.range(1000, 9999)), ext: "MOV", size: (80 * MB, 1200 * MB), dims: Some((1920, 1080)), duration: Some((8, 180)), device: Some("iPhone 15 Pro"), weight: 4 },
-            Kind { media: Media::Video, name: |r| format!("{}_v{}.mov", r.pick(&["final_export", "teaser", "reel_cut", "intervista"]), r.range(1, 6)), ext: "MOV", size: (2000 * MB, 14000 * MB), dims: Some((3840, 2160)), duration: Some((30, 240)), device: None, weight: 2 },
-            Kind { media: Media::Audio, name: |r| format!("{}_{:02}.wav", r.pick(&["ZOOM", "VO", "ambient"]), r.range(1, 40)), ext: "WAV", size: (30 * MB, 400 * MB), dims: None, duration: Some((20, 1800)), device: Some("Zoom H5"), weight: 2 },
-            Kind { media: Media::Other, name: |r| format!("{}.psd", r.pick(&["mockup", "cover", "thumbnail_yt", "poster A3"])), ext: "PSD", size: (80 * MB, 600 * MB), dims: None, duration: None, device: None, weight: 2 },
-            Kind { media: Media::Other, name: |r| format!("{}.zip", r.pick(&["Brand Shoot - consegna", "LUTs pack", "fonts"])), ext: "ZIP", size: (40 * MB, 3000 * MB), dims: None, duration: None, device: None, weight: 1 },
+            Kind {
+                media: Media::Photo,
+                name: |r| format!("IMG_{:04}.HEIC", r.range(1000, 9999)),
+                ext: "HEIC",
+                size: (2 * MB, 5 * MB),
+                dims: Some((4032, 3024)),
+                duration: None,
+                device: Some("iPhone 15 Pro"),
+                weight: 10,
+            },
+            Kind {
+                media: Media::Raw,
+                name: |r| format!("DSC{:05}.ARW", r.range(1000, 99999)),
+                ext: "ARW",
+                size: (24 * MB, 49 * MB),
+                dims: Some((6000, 4000)),
+                duration: None,
+                device: Some("Sony α7 IV"),
+                weight: 8,
+            },
+            Kind {
+                media: Media::Raw,
+                name: |r| format!("_MG_{:04}.CR3", r.range(1000, 9999)),
+                ext: "CR3",
+                size: (22 * MB, 38 * MB),
+                dims: Some((6000, 4000)),
+                duration: None,
+                device: Some("Canon EOS R6"),
+                weight: 4,
+            },
+            Kind {
+                media: Media::Photo,
+                name: |r| format!("PXL_202406{:02}_{:06}.jpg", r.range(1, 28), r.range(100000, 999999)),
+                ext: "JPG",
+                size: (3 * MB, 7 * MB),
+                dims: Some((4080, 3072)),
+                duration: None,
+                device: Some("Pixel 8"),
+                weight: 5,
+            },
+            Kind {
+                media: Media::Photo,
+                name: |r| format!("Screenshot 2024-06-{:02} at {}.{:02}.png", r.range(1, 28), r.range(9, 22), r.range(0, 59)),
+                ext: "PNG",
+                size: (MB / 2, 4 * MB),
+                dims: Some((3024, 1964)),
+                duration: None,
+                device: None,
+                weight: 3,
+            },
+            Kind {
+                media: Media::Video,
+                name: |r| format!("GX01{:04}.MP4", r.range(1000, 9999)),
+                ext: "MP4",
+                size: (900 * MB, 4000 * MB),
+                dims: Some((3840, 2160)),
+                duration: Some((40, 520)),
+                device: Some("GoPro HERO12"),
+                weight: 4,
+            },
+            Kind {
+                media: Media::Video,
+                name: |r| format!("C{:04}.MP4", r.range(1, 999)),
+                ext: "MP4",
+                size: (1500 * MB, 9000 * MB),
+                dims: Some((3840, 2160)),
+                duration: Some((30, 900)),
+                device: Some("Sony FX3"),
+                weight: 3,
+            },
+            Kind {
+                media: Media::Video,
+                name: |r| format!("IMG_{:04}.MOV", r.range(1000, 9999)),
+                ext: "MOV",
+                size: (80 * MB, 1200 * MB),
+                dims: Some((1920, 1080)),
+                duration: Some((8, 180)),
+                device: Some("iPhone 15 Pro"),
+                weight: 4,
+            },
+            Kind {
+                media: Media::Video,
+                name: |r| format!("{}_v{}.mov", r.pick(&["final_export", "teaser", "reel_cut", "intervista"]), r.range(1, 6)),
+                ext: "MOV",
+                size: (2000 * MB, 14000 * MB),
+                dims: Some((3840, 2160)),
+                duration: Some((30, 240)),
+                device: None,
+                weight: 2,
+            },
+            Kind {
+                media: Media::Audio,
+                name: |r| format!("{}_{:02}.wav", r.pick(&["ZOOM", "VO", "ambient"]), r.range(1, 40)),
+                ext: "WAV",
+                size: (30 * MB, 400 * MB),
+                dims: None,
+                duration: Some((20, 1800)),
+                device: Some("Zoom H5"),
+                weight: 2,
+            },
+            Kind {
+                media: Media::Other,
+                name: |r| format!("{}.psd", r.pick(&["mockup", "cover", "thumbnail_yt", "poster A3"])),
+                ext: "PSD",
+                size: (80 * MB, 600 * MB),
+                dims: None,
+                duration: None,
+                device: None,
+                weight: 2,
+            },
+            Kind {
+                media: Media::Other,
+                name: |r| format!("{}.zip", r.pick(&["Brand Shoot - consegna", "LUTs pack", "fonts"])),
+                ext: "ZIP",
+                size: (40 * MB, 3000 * MB),
+                dims: None,
+                duration: None,
+                device: None,
+                weight: 1,
+            },
         ]
     }
 
@@ -354,7 +476,17 @@ pub mod mock {
         let dirs: Vec<&(usize, &str)> = DIRS.iter().filter(|(p, _)| *p < places).collect();
         for id in 0..140u32 {
             let mut w = r.below(total_weight);
-            let k = kinds.iter().find(|k| if w < k.weight { true } else { w -= k.weight; false }).unwrap();
+            let k = kinds
+                .iter()
+                .find(|k| {
+                    if w < k.weight {
+                        true
+                    } else {
+                        w -= k.weight;
+                        false
+                    }
+                })
+                .unwrap();
             let name = (k.name)(&mut r);
             let n = (2 + r.below(10).saturating_sub(6)).min(4) as usize; // mostly 2, some 3–4
             let mut picked: Vec<usize> = Vec::new();

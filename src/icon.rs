@@ -212,9 +212,7 @@ pub fn render(size: u32, frame: Frame, inset: bool) -> Pixmap {
         pm.fill_path(&p, &paint(BG, 255), FillRule::Winding, base, None);
     }
     draw_ring(&mut pm, frame.ring, base);
-    let acorn = base
-        .pre_concat(Transform::from_translate(0.0, frame.hop))
-        .pre_concat(Transform::from_rotate_at(-16.0 + frame.wobble, 50.0, 58.0));
+    let acorn = base.pre_concat(Transform::from_translate(0.0, frame.hop)).pre_concat(Transform::from_rotate_at(-16.0 + frame.wobble, 50.0, 58.0));
     draw_acorn(&mut pm, acorn);
     pm
 }
@@ -267,4 +265,3 @@ mod tests {
         }
     }
 }
-

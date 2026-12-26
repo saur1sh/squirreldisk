@@ -4,8 +4,8 @@
 
 use super::theme::{lerp_color, lighten, with_alpha, Theme};
 use eframe::egui::{
-    self, epaint::Shadow, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect,
-    Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, epaint::Shadow, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -124,7 +124,17 @@ pub fn button_ex(ui: &mut Ui, rect: Rect, id: Id, label: &str, icon: Option<Icon
 
 /// [`button_ex`] with custom corners (e.g. square top corners for a ribbon).
 #[allow(clippy::too_many_arguments)]
-pub fn button_shaped(ui: &mut Ui, rect: Rect, id: Id, label: &str, icon: Option<Icon>, style: BtnStyle, theme: &Theme, enabled: bool, radius: CornerRadius) -> Response {
+pub fn button_shaped(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    label: &str,
+    icon: Option<Icon>,
+    style: BtnStyle,
+    theme: &Theme,
+    enabled: bool,
+    radius: CornerRadius,
+) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense);
     let ctx = ui.ctx();
@@ -264,8 +274,7 @@ pub fn ring(painter: &Painter, center: Pos2, radius: f32, width: f32, frac: f32,
     painter.circle_stroke(center, radius, Stroke::new(width, track));
     let n = ((frac * 96.0).ceil() as usize).max(2);
     if frac > 0.0 {
-        let pts: Vec<Pos2> =
-            (0..=n).map(|i| center + Vec2::angled(-PI / 2.0 + TAU * frac * i as f32 / n as f32) * radius).collect();
+        let pts: Vec<Pos2> = (0..=n).map(|i| center + Vec2::angled(-PI / 2.0 + TAU * frac * i as f32 / n as f32) * radius).collect();
         painter.add(Shape::line(pts, Stroke::new(width, color)));
     }
 }
@@ -428,7 +437,11 @@ pub fn bottom_strip(p: &Painter, r: Rect, radius: f32, h: f32, xa: f32, xb: f32,
     // how far the outline is pulled in at height `y`, by the rounded corners
     let inset = |y: f32| {
         let dy = y - (r.bottom() - radius);
-        if dy <= 0.0 { 0.0 } else { radius - (radius * radius - dy * dy).max(0.0).sqrt() }
+        if dy <= 0.0 {
+            0.0
+        } else {
+            radius - (radius * radius - dy * dy).max(0.0).sqrt()
+        }
     };
     const N: usize = 8;
     let ys: Vec<f32> = (0..=N).map(|i| r.bottom() - h + h * i as f32 / N as f32).collect();
@@ -528,14 +541,18 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
             p.circle_filled(at(0.0, 0.48), w * 0.8, c);
         }
         Icon::Eye => {
-            let top: Vec<Pos2> = (0..=16).map(|i| {
-                let t = i as f32 / 16.0;
-                at(-0.85 + 1.7 * t, -(t * PI).sin() * 0.5)
-            }).collect();
-            let bot: Vec<Pos2> = (0..=16).map(|i| {
-                let t = i as f32 / 16.0;
-                at(-0.85 + 1.7 * t, (t * PI).sin() * 0.5)
-            }).collect();
+            let top: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    at(-0.85 + 1.7 * t, -(t * PI).sin() * 0.5)
+                })
+                .collect();
+            let bot: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    at(-0.85 + 1.7 * t, (t * PI).sin() * 0.5)
+                })
+                .collect();
             p.line(top, st);
             p.line(bot, st);
             p.circle_filled(ctr, s * 0.14, c);
@@ -544,7 +561,11 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
             p.add(Shape::closed_line(vec![at(0.0, -0.85), at(0.7, -0.55), at(0.6, 0.2), at(0.0, 0.85), at(-0.6, 0.2), at(-0.7, -0.55)], st));
         }
         Icon::Bolt => {
-            p.add(Shape::convex_polygon(vec![at(0.15, -0.9), at(-0.5, 0.1), at(0.0, 0.1), at(-0.15, 0.9), at(0.5, -0.1), at(0.0, -0.1)], c, Stroke::NONE));
+            p.add(Shape::convex_polygon(
+                vec![at(0.15, -0.9), at(-0.5, 0.1), at(0.0, 0.1), at(-0.15, 0.9), at(0.5, -0.1), at(0.0, -0.1)],
+                c,
+                Stroke::NONE,
+            ));
         }
         Icon::Search => {
             p.circle_stroke(at(-0.15, -0.15), s * 0.3, st);

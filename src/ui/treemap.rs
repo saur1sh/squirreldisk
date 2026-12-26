@@ -360,7 +360,11 @@ impl App {
                     SegKind::Free => s.view,
                     _ => {
                         let tr_ = s.tree.read().unwrap();
-                        if tr_.is_alive(t.node) { View::node(tr_.get(t.node).parent) } else { s.view }
+                        if tr_.is_alive(t.node) {
+                            View::node(tr_.get(t.node).parent)
+                        } else {
+                            s.view
+                        }
                     }
                 };
                 s.selected = if t.kind != SegKind::Free { Some(t.node) } else { None };
@@ -468,7 +472,9 @@ impl App {
             if a.hover > 0.01 {
                 p.rect_stroke(r, cr(radius), Stroke::new(1.5, with_alpha(Color32::WHITE, 0.6 * a.hover * a.alpha)), egui::StrokeKind::Inside);
             }
-            let junk = !collected && matches!(a.tile.kind, SegKind::Node(Kind::Dir | Kind::File)) && junk.as_ref().is_some_and(|m| m.hit(&t, a.tile.node).is_some());
+            let junk = !collected
+                && matches!(a.tile.kind, SegKind::Node(Kind::Dir | Kind::File))
+                && junk.as_ref().is_some_and(|m| m.hit(&t, a.tile.node).is_some());
             if junk && r.width() > 3.0 && r.height() > 3.0 {
                 // what can be cleaned: still bands like site tape, on one grid
                 // for the whole chart, as in the sunburst's shader
@@ -476,7 +482,10 @@ impl App {
                 let hp = p.with_clip_rect(r.intersect(area));
                 let mut k = ((r.left() - r.bottom()) / 12.0).floor() * 12.0;
                 while k < r.right() - r.top() {
-                    hp.line_segment([Pos2::new(k + r.top(), r.top()), Pos2::new(k + r.bottom(), r.bottom())], Stroke::new(4.2, with_alpha(dark, 0.8 * a.alpha)));
+                    hp.line_segment(
+                        [Pos2::new(k + r.top(), r.top()), Pos2::new(k + r.bottom(), r.bottom())],
+                        Stroke::new(4.2, with_alpha(dark, 0.8 * a.alpha)),
+                    );
                     k += 12.0;
                 }
             }
@@ -485,7 +494,10 @@ impl App {
                 let hp = p.with_clip_rect(r.intersect(area));
                 let mut x = r.left() - r.height();
                 while x < r.right() {
-                    hp.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + r.height(), r.top())], Stroke::new(1.0, with_alpha(Color32::WHITE, 0.12 * a.alpha)));
+                    hp.line_segment(
+                        [Pos2::new(x, r.bottom()), Pos2::new(x + r.height(), r.top())],
+                        Stroke::new(1.0, with_alpha(Color32::WHITE, 0.12 * a.alpha)),
+                    );
                     x += 7.0;
                 }
             }
@@ -505,13 +517,25 @@ impl App {
                     let sw = lp.layout_no_wrap(size.clone(), font(10.5), tc).size().x;
                     let name = widgets::truncate(&lp, &label, &bold(11.0), r.width() - sw - 18.0);
                     lp.text(Pos2::new(r.left() + 5.0, r.top() + HEADER / 2.0), Align2::LEFT_CENTER, name, bold(11.0), tc);
-                    lp.text(Pos2::new(r.right() - 5.0, r.top() + HEADER / 2.0), Align2::RIGHT_CENTER, size, font(10.5), with_alpha(tc, 0.75 * a.alpha));
+                    lp.text(
+                        Pos2::new(r.right() - 5.0, r.top() + HEADER / 2.0),
+                        Align2::RIGHT_CENTER,
+                        size,
+                        font(10.5),
+                        with_alpha(tc, 0.75 * a.alpha),
+                    );
                 }
             } else if r.width() > 46.0 && r.height() > 22.0 {
                 let name = widgets::truncate(&lp, &label, &bold(11.5), r.width() - 10.0);
                 lp.text(Pos2::new(r.left() + 5.0, r.top() + 5.0), Align2::LEFT_TOP, name, bold(11.5), tc);
                 if r.height() > 38.0 {
-                    lp.text(Pos2::new(r.left() + 5.0, r.top() + 21.0), Align2::LEFT_TOP, fmt_size(a.tile.size), font(10.5), with_alpha(tc, 0.75 * a.alpha));
+                    lp.text(
+                        Pos2::new(r.left() + 5.0, r.top() + 21.0),
+                        Align2::LEFT_TOP,
+                        fmt_size(a.tile.size),
+                        font(10.5),
+                        with_alpha(tc, 0.75 * a.alpha),
+                    );
                 }
             }
         }

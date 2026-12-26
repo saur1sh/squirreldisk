@@ -13,7 +13,9 @@ pub struct FsWatch {
 
 impl FsWatch {
     pub fn new(root: &Path) -> Option<FsWatch> {
-        if !crate::storage::folder(root){return None;}
+        if !crate::storage::folder(root) {
+            return None;
+        }
         let (tx, rx) = channel();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {

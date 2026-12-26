@@ -29,8 +29,8 @@ pub fn traffic_lights(frame: &eframe::Frame) -> Option<Option<(f32, f32)>> {
 
 /// Replaces the Dock tile image (PNG bytes). Must run on the main thread.
 pub fn set_dock_icon(png: &[u8]) {
-    use objc2::MainThreadMarker;
     use objc2::AllocAnyThread;
+    use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::NSData;
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -39,4 +39,3 @@ pub fn set_dock_icon(png: &[u8]) {
     let app = NSApplication::sharedApplication(mtm);
     unsafe { app.setApplicationIconImage(Some(&image)) };
 }
-

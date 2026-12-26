@@ -12,8 +12,8 @@ pub fn home_dir() -> Option<PathBuf> {
     }
 }
 
-fn config_dir()->Option<PathBuf> {
-    home_dir().map(|h|h.join("Library/Application Support/SquirrelDisk Offline"))
+fn config_dir() -> Option<PathBuf> {
+    home_dir().map(|h| h.join("Library/Application Support/SquirrelDisk Offline"))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -55,35 +55,37 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        Self::path()
-            .and_then(|p| crate::storage::open(&p).ok().and_then(|f|serde_json::from_reader::<_,Settings>(f).ok()))
-            .unwrap_or_default()
+        Self::path().and_then(|p| crate::storage::open(&p).ok().and_then(|f| serde_json::from_reader::<_, Settings>(f).ok())).unwrap_or_default()
     }
 
     pub fn save(&self) {
         if crate::scan::demo::enabled() {
             return; // demo recordings must not touch the user's settings
         }
-        let _=self.write_preferences();
+        let _ = self.write_preferences();
     }
-    fn write_preferences(&self)->std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
+    fn write_preferences(&self) -> std::io::Result<()> {
         use std::io::Write;
-        let Some(home)=home_dir() else{return Ok(())};
-        let mut dir=home;
-        for component in ["Library","Application Support","SquirrelDisk Offline"]{
-            if !crate::storage::folder(&dir){return Ok(())}
+        use std::os::unix::fs::OpenOptionsExt;
+        let Some(home) = home_dir() else { return Ok(()) };
+        let mut dir = home;
+        for component in ["Library", "Application Support", "SquirrelDisk Offline"] {
+            if !crate::storage::folder(&dir) {
+                return Ok(());
+            }
             dir.push(component);
-            match std::fs::create_dir(&dir){
-                Ok(())=>(),
-                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
-                Err(e)=>return Err(e)
+            match std::fs::create_dir(&dir) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
             }
         }
-        if !crate::storage::folder(&dir){return Ok(())}
-        let tmp=dir.join(format!(".settings-{}",std::process::id()));
-        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW_ANY).open(&tmp)?;
+        if !crate::storage::folder(&dir) {
+            return Ok(());
+        }
+        let tmp = dir.join(format!(".settings-{}", std::process::id()));
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW_ANY).open(&tmp)?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(tmp,dir.join("settings.json"))
+        std::fs::rename(tmp, dir.join("settings.json"))
     }
 }

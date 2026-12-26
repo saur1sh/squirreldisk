@@ -44,7 +44,11 @@ pub fn entry_info_path(md: &Metadata, path: &Path) -> EntryInfo {
         compressed_size(path).unwrap_or(len)
     } else {
         // Round up to the typical 4 KiB cluster; tiny files may live in the MFT.
-        if len <= 700 { 0 } else { (len + 4095) & !4095 }
+        if len <= 700 {
+            0
+        } else {
+            (len + 4095) & !4095
+        }
     };
     EntryInfo { alloc, dev: 0, hardlink: None }
 }
@@ -135,7 +139,9 @@ pub fn skip_paths(root: &Path) -> Vec<std::path::PathBuf> {
 
 /// Size of the whole volume containing `path`: (total, available).
 pub fn volume_space(path: &Path) -> Option<(u64, u64)> {
-    if !crate::storage::folder(path){return None;}
+    if !crate::storage::folder(path) {
+        return None;
+    }
     #[cfg(unix)]
     {
         use std::ffi::CString;
@@ -184,9 +190,12 @@ pub fn hidden_parts(root: &Path) -> Vec<(String, u64)> {
             (text(&m.f_fstypename) == "apfs" && !number.is_empty()).then_some(number)
         };
         let scanned = allowed_devices(root);
-        let Ok(mounts)=crate::storage::mounts() else{return parts};
-        let own = mounts.iter().find(|m| unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) }.to_bytes() == root.as_os_str().as_encoded_bytes()).and_then(container);
-        for m in mounts.iter().filter(|m|crate::storage::disk(m)) {
+        let Ok(mounts) = crate::storage::mounts() else { return parts };
+        let own = mounts
+            .iter()
+            .find(|m| unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) }.to_bytes() == root.as_os_str().as_encoded_bytes())
+            .and_then(container);
+        for m in mounts.iter().filter(|m| crate::storage::disk(m)) {
             let at = unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) };
             let path = Path::new(std::str::from_utf8(at.to_bytes()).unwrap_or(""));
             if own.is_none() || container(m) != own || device_of(path).is_none_or(|d| scanned.contains(&d)) {
@@ -197,9 +206,25 @@ pub fn hidden_parts(root: &Path) -> Vec<(String, u64)> {
                 len: u32,
                 bytes: u64,
             }
-            let mut al = libc::attrlist { bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0, commonattr: 0, volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_SPACEUSED, dirattr: 0, fileattr: 0, forkattr: 0 };
+            let mut al = libc::attrlist {
+                bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+                reserved: 0,
+                commonattr: 0,
+                volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_SPACEUSED,
+                dirattr: 0,
+                fileattr: 0,
+                forkattr: 0,
+            };
             let mut used = Used { len: 0, bytes: 0 };
-            let ok = unsafe { libc::getattrlist(at.as_ptr(), &mut al as *mut _ as *mut libc::c_void, &mut used as *mut _ as *mut libc::c_void, std::mem::size_of::<Used>(), 0) } == 0;
+            let ok = unsafe {
+                libc::getattrlist(
+                    at.as_ptr(),
+                    &mut al as *mut _ as *mut libc::c_void,
+                    &mut used as *mut _ as *mut libc::c_void,
+                    std::mem::size_of::<Used>(),
+                    0,
+                )
+            } == 0;
             if let (true, Some(name)) = (ok, path.file_name()) {
                 parts.push((format!("{}{}", name.to_string_lossy(), crate::tree::HIDDEN_VOLUME_SUFFIX), used.bytes));
             }
@@ -262,7 +287,8 @@ pub struct RawEntry {
     /// Logical length of a file's data, in bytes.
     pub len: u64,
     /// Last modification, in seconds since the epoch.
-    pub mtime: i64, pub nanos:i64,
+    pub mtime: i64,
+    pub nanos: i64,
     /// Cloud placeholder whose data is not on disk (reading it downloads it).
     pub dataless: bool,
     /// APFS: id of the data shared with this file's exact clones, when it
@@ -331,15 +357,8 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
     let rd_u32 = |b: &[u8], o: usize| u32::from_ne_bytes(b[o..o + 4].try_into().unwrap());
     let rd_u64 = |b: &[u8], o: usize| u64::from_ne_bytes(b[o..o + 8].try_into().unwrap());
     loop {
-        let n = unsafe {
-            libc::getattrlistbulk(
-                fd,
-                &mut al as *mut _ as *mut libc::c_void,
-                buf.as_mut_ptr() as *mut libc::c_void,
-                buf.len(),
-                options,
-            )
-        };
+        let n =
+            unsafe { libc::getattrlistbulk(fd, &mut al as *mut _ as *mut libc::c_void, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), options) };
         if n < 0 {
             let err = std::io::Error::last_os_error();
             // a file system that refuses the clone attributes: list without
@@ -371,7 +390,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
             let start = (name_ref as i64 + name_off as i64) as usize;
             let raw = &e[start..(start + name_len).min(e.len())];
             let raw = raw.split(|b| *b == 0).next().unwrap_or(raw);
-            let Ok(name)=std::str::from_utf8(raw).map(str::to_owned) else {continue};
+            let Ok(name) = std::str::from_utf8(raw).map(str::to_owned) else { continue };
             let mut dev = 0;
             if returned_common & libc::ATTR_CMN_DEVID != 0 {
                 dev = rd_u32(e, p) as u64;
@@ -382,10 +401,12 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
                 objtype = rd_u32(e, p);
                 p += 4;
             }
-            let mut mtime = 0;let mut nanos=0;
+            let mut mtime = 0;
+            let mut nanos = 0;
             if returned_common & libc::ATTR_CMN_MODTIME != 0 {
                 mtime = rd_u64(e, p) as i64; // struct timespec: seconds, then nanoseconds
-                nanos=rd_u64(e,p+8) as i64; p += 16;
+                nanos = rd_u64(e, p + 8) as i64;
+                p += 16;
             }
             let mut bsd_flags = 0;
             if returned_common & libc::ATTR_CMN_FLAGS != 0 {
@@ -456,18 +477,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
                 VLNK => RawKind::Link,
                 _ => RawKind::Other,
             };
-            out.push(RawEntry {
-                name,
-                kind,
-                alloc,
-                dev,
-                ino,
-                nlink,
-                len: data_len,
-                mtime,nanos,
-                dataless,
-                clone,
-            });
+            out.push(RawEntry { name, kind, alloc, dev, ino, nlink, len: data_len, mtime, nanos, dataless, clone });
         }
     }
     Ok(out)

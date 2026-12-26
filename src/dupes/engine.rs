@@ -33,7 +33,8 @@ pub struct FoundFile {
     pub place: usize,
     pub path: String,
     pub mtime: i64,
-    pub identity:(u64,u64),pub nanos:i64,
+    pub identity: (u64, u64),
+    pub nanos: i64,
     pub shares_data: bool,
 }
 
@@ -247,7 +248,6 @@ struct Exec {
     queue: Arc<Queue>,
 }
 
-
 enum Msg {
     Found { place: usize, f: Found },
     WalkDone { place: usize, error: Option<String> },
@@ -262,7 +262,9 @@ struct Entry {
     exec: usize,
     path: String,
     size: u64,
-    mtime: i64,nanos:i64,linked:bool,
+    mtime: i64,
+    nanos: i64,
+    linked: bool,
     dev: u64,
     ino: u64,
     clone: Option<u64>,
@@ -275,7 +277,7 @@ fn slot(k: Kind) -> usize {
     match k {
         Kind::Partial => 0,
         Kind::Full => 1,
-Kind::Sample=>2,
+        Kind::Sample => 2,
     }
 }
 
@@ -313,7 +315,7 @@ fn coordinate(inner: Arc<Inner>, specs: Vec<Spec>, opts: Options) {
     let mut place_exec = Vec::new();
     for spec in &specs {
         let kind = match spec {
-            Spec::Local(p) => ExecKind::Local(if crate::storage::folder(p){crate::scan::platform::device_of(p).unwrap_or(0)}else{0}),
+            Spec::Local(p) => ExecKind::Local(if crate::storage::folder(p) { crate::scan::platform::device_of(p).unwrap_or(0) } else { 0 }),
         };
         let e = match execs.iter().position(|e| e.kind == kind) {
             Some(e) => e,
@@ -444,7 +446,7 @@ impl State {
     /// Takes in a listed file; returns its bucket when it is new.
     fn add(&mut self, place: usize, exec: usize, f: Found) -> Option<u64> {
         // the same file reached twice (overlapping places, hard links)
-let machine=usize::MAX;
+        let machine = usize::MAX;
         if f.ino != 0 {
             if !self.seen.insert((machine, f.dev, f.ino)) {
                 return None;
@@ -458,18 +460,29 @@ let machine=usize::MAX;
             exec,
             path: f.path,
             size: f.size,
-            mtime: f.mtime,nanos:f.nanos,linked:f.nlink>1,
+            mtime: f.mtime,
+            nanos: f.nanos,
+            linked: f.nlink > 1,
             dev: f.dev,
             ino: f.ino,
             clone: f.clone,
-hashes:[None,None,None],
+            hashes: [None, None, None],
             pending: 0,
             failed: 0,
         });
         let b = self.buckets.entry(f.size).or_default();
         b.push(idx);
         let n = b.len() as u64;
-        self.inner.candidates.fetch_add(if n == 2 { 2 } else if n > 2 { 1 } else { 0 }, Ordering::Relaxed);
+        self.inner.candidates.fetch_add(
+            if n == 2 {
+                2
+            } else if n > 2 {
+                1
+            } else {
+                0
+            },
+            Ordering::Relaxed,
+        );
         (n >= 2).then_some(f.size)
     }
 
@@ -520,21 +533,21 @@ hashes:[None,None,None],
         if members.len() < 2 {
             return Vec::new();
         }
-        let mut comps=BTreeMap::new();
+        let mut comps = BTreeMap::new();
         for m in members {
-            let e=&self.entries[m];
-            if let Some(h)=e.hash(Kind::Full).or_else(||e.hash(Kind::Sample)) {
+            let e = &self.entries[m];
+            if let Some(h) = e.hash(Kind::Full).or_else(|| e.hash(Kind::Sample)) {
                 comps.entry(h).or_insert_with(Vec::new).push(m);
             }
         }
         let mut out = Vec::new();
-        for (fingerprint,mut v) in comps {
+        for (fingerprint, mut v) in comps {
             if v.len() < 2 {
                 continue;
             }
             v.sort_by(|a, b| self.entries[*a].path.cmp(&self.entries[*b].path));
             let min = *v.iter().min().unwrap();
-let digest=hash::to_hex(fingerprint);
+            let digest = hash::to_hex(fingerprint);
             // APFS clones of each other share their data
             let mut clones: HashMap<(u64, u64), usize> = HashMap::new();
             for m in &v {
@@ -548,7 +561,14 @@ let digest=hash::to_hex(fingerprint);
                 .map(|m| {
                     let e = &self.entries[*m];
                     let shares = e.clone.is_some_and(|c| clones.get(&(e.dev, c)).copied().unwrap_or(0) > 1);
-                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, identity:(e.dev,e.ino), nanos:e.nanos,shares_data:shares||e.linked }
+                    FoundFile {
+                        place: e.place,
+                        path: e.path.clone(),
+                        mtime: e.mtime,
+                        identity: (e.dev, e.ino),
+                        nanos: e.nanos,
+                        shares_data: shares || e.linked,
+                    }
                 })
                 .collect();
             out.push(FoundGroup { key: (size.rotate_left(17)) ^ (min as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15), size, digest, files });
@@ -564,7 +584,9 @@ fn list_place(place: usize, spec: &Spec, min_size: u64, inner: &Arc<Inner>, tx: 
     let counters = &inner.counters[place];
     match spec {
         Spec::Local(root) => {
-if !crate::storage::folder(root){return Err(crate::storage::SKIP.into());}
+            if !crate::storage::folder(root) {
+                return Err(crate::storage::SKIP.into());
+            }
             let tx = Mutex::new(tx.clone());
             let emit = |f: Found| {
                 let _ = tx.lock().unwrap().send(Msg::Found { place, f });
@@ -590,7 +612,7 @@ fn hash_worker(q: Arc<Queue>, tx: Sender<Msg>, inner: Arc<Inner>) {
         if inner.cancel.load(Ordering::Relaxed) {
             break;
         }
-let result=hash::file(Path::new(&job.path), job.kind, job.size, &inner.cancel,&inner.read);
+        let result = hash::file(Path::new(&job.path), job.kind, job.size, &inner.cancel, &inner.read);
         if tx.send(Msg::Hashed { idx: job.idx, kind: job.kind, result }).is_err() {
             break;
         }

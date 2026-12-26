@@ -119,7 +119,7 @@ pub struct CleanupUi {
 
 impl CleanupUi {
     fn is_picked(&self, h: &Hit) -> bool {
-self.picked.get(&h.node).copied().unwrap_or(false)
+        self.picked.get(&h.node).copied().unwrap_or(false)
     }
 }
 
@@ -196,7 +196,10 @@ impl App {
         self.window_drag_area(ui, Rect::from_min_size(screen.min, Vec2::new(screen.width(), bar_h + 4.0)));
         self.cleanup_top_bar(ui, bar);
         let w = (screen.width() - 32.0).min(900.0);
-        let body = Rect::from_min_max(Pos2::new(screen.center().x - w / 2.0, bar.bottom() + 6.0), Pos2::new(screen.center().x + w / 2.0, screen.bottom() - 16.0));
+        let body = Rect::from_min_max(
+            Pos2::new(screen.center().x - w / 2.0, bar.bottom() + 6.0),
+            Pos2::new(screen.center().x + w / 2.0, screen.bottom() - 16.0),
+        );
         match self.cleanup_session(&c) {
             Some(si) => self.cleanup_found(ui, body, si, &mut c),
             None => self.cleanup_pick(ui, body, &mut c),
@@ -209,7 +212,16 @@ impl App {
         let mut x = bar.left() + if cfg!(target_os = "macos") { self.chrome.1 + 18.0 } else { 14.0 };
         let cy = bar.center().y;
         let nav = 24.0;
-        if widgets::icon_button(ui, Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)), Id::new("clean-back"), Icon::Back, &theme, true).clicked() {
+        if widgets::icon_button(
+            ui,
+            Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)),
+            Id::new("clean-back"),
+            Icon::Back,
+            &theme,
+            true,
+        )
+        .clicked()
+        {
             self.cleanup_escape();
         }
         x += nav + 12.0;
@@ -302,7 +314,8 @@ impl App {
         };
         let total: u64 = groups.iter().map(|g| g.size).sum();
         let count: usize = groups.iter().map(|g| g.rows.len()).sum();
-        let (sel_size, sel_count) = groups.iter().flat_map(|g| g.rows.iter()).filter(|r| c.is_picked(&r.0)).fold((0u64, 0usize), |a, r| (a.0 + r.1, a.1 + 1));
+        let (sel_size, sel_count) =
+            groups.iter().flat_map(|g| g.rows.iter()).filter(|r| c.is_picked(&r.0)).fold((0u64, 0usize), |a, r| (a.0 + r.1, a.1 + 1));
 
         // --- what is being cleaned
         let head = Rect::from_min_size(body.min + Vec2::new(0.0, 10.0), Vec2::new(body.width(), 84.0));
@@ -327,7 +340,13 @@ impl App {
                 trf("{size} can be freed · {count} items", &[("size", &fmt_size(total)), ("count", &fmt_count(count as u64))])
             };
             let st = widgets::truncate(p, &status, &font(12.5), head.width() - 360.0);
-            p.text(Pos2::new(tx, head.top() + 52.0), Align2::LEFT_CENTER, st, font(12.5), if failed.is_some() { theme.danger } else { theme.text_dim });
+            p.text(
+                Pos2::new(tx, head.top() + 52.0),
+                Align2::LEFT_CENTER,
+                st,
+                font(12.5),
+                if failed.is_some() { theme.danger } else { theme.text_dim },
+            );
             if scanning {
                 let bar = Rect::from_min_size(Pos2::new(tx, head.bottom() - 14.0), Vec2::new(head.width() - tx + head.left() - 200.0, 4.0));
                 widgets::progress_bar(p, bar, self.sessions[si].progress.fraction(), &theme, self.time, None);
@@ -341,7 +360,8 @@ impl App {
             return;
         }
         let again = Rect::from_center_size(Pos2::new(change.left() - 24.0, change.center().y), Vec2::splat(30.0));
-        if !scanning && widgets::icon_button(ui, again, Id::new("clean-again"), Icon::Refresh, &theme, true).on_hover_text(tr("Scan again")).clicked() {
+        if !scanning && widgets::icon_button(ui, again, Id::new("clean-again"), Icon::Refresh, &theme, true).on_hover_text(tr("Scan again")).clicked()
+        {
             if let Some(t) = c.target.clone() {
                 c.picked.clear();
                 self.begin_session(t);
@@ -354,13 +374,28 @@ impl App {
         let list = Rect::from_min_max(Pos2::new(body.left(), head.bottom() + 14.0), Pos2::new(body.right(), actions.top() - 10.0));
         if found.is_some() && count > 0 {
             let p = ui.painter();
-            p.text(Pos2::new(actions.left() + 4.0, actions.center().y - 9.0), Align2::LEFT_CENTER, trf("{size} selected", &[("size", &fmt_size(sel_size))]), bold(15.0), theme.text);
-            p.text(Pos2::new(actions.left() + 4.0, actions.center().y + 11.0), Align2::LEFT_CENTER, trf("{count} of {total} items", &[("count", &fmt_count(sel_count as u64)), ("total", &fmt_count(count as u64))]), font(12.0), theme.text_dim);
+            p.text(
+                Pos2::new(actions.left() + 4.0, actions.center().y - 9.0),
+                Align2::LEFT_CENTER,
+                trf("{size} selected", &[("size", &fmt_size(sel_size))]),
+                bold(15.0),
+                theme.text,
+            );
+            p.text(
+                Pos2::new(actions.left() + 4.0, actions.center().y + 11.0),
+                Align2::LEFT_CENTER,
+                trf("{count} of {total} items", &[("count", &fmt_count(sel_count as u64)), ("total", &fmt_count(count as u64))]),
+                font(12.0),
+                theme.text_dim,
+            );
             let del = Rect::from_min_size(Pos2::new(actions.right() - 150.0, actions.center().y - 18.0), Vec2::new(150.0, 36.0));
             let show = Rect::from_min_size(Pos2::new(del.left() - 172.0, del.top()), Vec2::new(160.0, 36.0));
             let picked: Vec<u32> = groups.iter().flat_map(|g| g.rows.iter()).filter(|r| c.is_picked(&r.0)).map(|r| r.0.node).collect();
             let any = !picked.is_empty();
-            if widgets::button_ex(ui, show, Id::new("clean-show"), tr("Show in the chart"), Some(Icon::Eye), BtnStyle::Subtle, &theme, any).on_hover_text(tr("Gathers them in the collector, to look at them or add more")).clicked() {
+            if widgets::button_ex(ui, show, Id::new("clean-show"), tr("Show in the chart"), Some(Icon::Eye), BtnStyle::Subtle, &theme, any)
+                .on_hover_text(tr("Gathers them in the collector, to look at them or add more"))
+                .clicked()
+            {
                 let s = &mut self.sessions[si];
                 for n in &picked {
                     s.collect(*n);
@@ -411,7 +446,13 @@ impl App {
             if hr.bottom() > list.top() && hr.top() < list.bottom() {
                 let resp = ui.interact(hr.intersect(list), Id::new(("clean-head", g.what as u8)), Sense::click());
                 let picked = g.rows.iter().filter(|r| c.is_picked(&r.0)).count();
-                let state = if picked == 0 { 0 } else if picked == g.rows.len() { 2 } else { 1 };
+                let state = if picked == 0 {
+                    0
+                } else if picked == g.rows.len() {
+                    2
+                } else {
+                    1
+                };
                 let cb = Rect::from_center_size(Pos2::new(hr.left() + 22.0, hr.center().y), Vec2::splat(18.0));
                 let on_cb = resp.hover_pos().is_some_and(|p| cb.expand(6.0).contains(p));
                 lp.rect_filled(hr, cr(9.0), with_alpha(theme.surface, if resp.hovered() { 0.95 } else { 0.7 }));
@@ -422,7 +463,13 @@ impl App {
                 let note = widgets::truncate(&lp, what_note(g.what), &font(11.5), hr.width() - 280.0);
                 lp.text(Pos2::new(hr.left() + 66.0, hr.center().y + 10.0), Align2::LEFT_CENTER, note, font(11.5), theme.text_dim);
                 lp.text(Pos2::new(hr.right() - 14.0, hr.center().y - 8.0), Align2::RIGHT_CENTER, fmt_size(g.size), bold(14.0), theme.text);
-                lp.text(Pos2::new(hr.right() - 14.0, hr.center().y + 10.0), Align2::RIGHT_CENTER, trf("{count} items", &[("count", &fmt_count(g.rows.len() as u64))]), font(11.5), theme.text_faint);
+                lp.text(
+                    Pos2::new(hr.right() - 14.0, hr.center().y + 10.0),
+                    Align2::RIGHT_CENTER,
+                    trf("{count} items", &[("count", &fmt_count(g.rows.len() as u64))]),
+                    font(11.5),
+                    theme.text_faint,
+                );
                 if resp.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -461,7 +508,18 @@ impl App {
 
     /// One thing found. Returns true when "Reveal" was clicked.
     #[allow(clippy::too_many_arguments)]
-    fn cleanup_row(&mut self, ui: &mut Ui, lp: &egui::Painter, t: &Tree, r: Rect, list: Rect, h: &Hit, size: u64, c: &mut CleanupUi, theme: &Theme) -> bool {
+    fn cleanup_row(
+        &mut self,
+        ui: &mut Ui,
+        lp: &egui::Painter,
+        t: &Tree,
+        r: Rect,
+        list: Rect,
+        h: &Hit,
+        size: u64,
+        c: &mut CleanupUi,
+        theme: &Theme,
+    ) -> bool {
         let id = Id::new(("clean-row", h.node));
         let resp = ui.interact(r.intersect(list), id, Sense::click());
         let picked = c.is_picked(h);

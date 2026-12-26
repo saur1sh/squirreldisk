@@ -5,9 +5,9 @@
 use super::app::{App, Screen, Target};
 use super::theme::{from_hsl, lerp_color, lighten, with_alpha, Theme};
 use super::widgets::{self, bold, cr, display, font, BtnStyle, Icon};
-use crate::dupes::engine::{Finder, FoundGroup, Options, Spec, Status};
 #[cfg(test)]
 use crate::dupes::engine::FoundFile;
+use crate::dupes::engine::{Finder, FoundGroup, Options, Spec, Status};
 use crate::dupes::{apply_rules, mock, remove, ymd, Copy, Group, Media, Meta, Place, PlaceKind, Prefer, Rule, Scan};
 use crate::i18n::{tr, trf};
 use crate::sound::Sfx;
@@ -63,7 +63,11 @@ enum Run {
     Idle,
     /// Made-up results (demo and screenshots).
     Mock(Scan),
-    Real { finder: Finder, seen: u64, status: Status },
+    Real {
+        finder: Finder,
+        seen: u64,
+        status: Status,
+    },
 }
 
 pub struct DupesUi {
@@ -193,7 +197,10 @@ impl DupesUi {
 
     /// Starts (or starts again) comparing the places.
     pub fn start(&mut self) {
-        self.appeared.clear();self.thumbs=Thumbs::default();self.meta=Default::default();self.meta_asked.clear();
+        self.appeared.clear();
+        self.thumbs = Thumbs::default();
+        self.meta = Default::default();
+        self.meta_asked.clear();
         self.selected = None;
         self.scroll = 0.0;
         self.stale = false;
@@ -203,7 +210,11 @@ impl DupesUi {
         }
         let specs: Vec<Spec> = self.places.iter().filter_map(|p| p.spec.clone()).collect();
         self.touch();
-        self.run = if specs.is_empty() { Run::Idle } else { Run::Real { finder: Finder::start(specs, Options { exact: self.exact, ..Options::default() }), seen: 0, status: Status::default() } };
+        self.run = if specs.is_empty() {
+            Run::Idle
+        } else {
+            Run::Real { finder: Finder::start(specs, Options { exact: self.exact, ..Options::default() }), seen: 0, status: Status::default() }
+        };
         self.groups.clear();
     }
 
@@ -241,7 +252,11 @@ impl DupesUi {
             self.gone.extend(removed);
             let gone = &self.gone;
             for g in self.groups.iter_mut() {
-                g.copies.retain(|c| !gone.contains(&c.path)); g.manual=true;for c in &mut g.copies{c.marked=false;}
+                g.copies.retain(|c| !gone.contains(&c.path));
+                g.manual = true;
+                for c in &mut g.copies {
+                    c.marked = false;
+                }
             }
             self.groups.retain(|g| g.copies.len() > 1);
             self.reapply();
@@ -276,13 +291,14 @@ impl DupesUi {
                 *next
             });
             let old = prev.get(&id);
-let manual=old.is_none_or(|g|g.manual);
+            let manual = old.is_none_or(|g| g.manual);
             let copies: Vec<Copy> = files
                 .into_iter()
                 .map(|f| {
                     let mut c = Copy::new(f.path, f.place, ymd(f.mtime));
                     c.shares = f.shares_data;
-c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
+                    c.mtime = (f.mtime, f.nanos);
+                    c.identity = f.identity;
                     c.marked = manual && old.and_then(|g| g.copies.iter().find(|o| o.path == c.path)).is_some_and(|o| o.marked);
                     c
                 })
@@ -340,7 +356,8 @@ c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
                 for (k, f) in [Filter::All, Filter::Photos, Filter::Videos, Filter::Other].into_iter().enumerate() {
                     v.counts[k] += f.accepts(x.media) as usize;
                 }
-                let hit = self.filter.accepts(x.media) && (q.is_empty() || x.name.to_lowercase().contains(&q) || x.copies.iter().any(|c| c.path.to_lowercase().contains(&q)));
+                let hit = self.filter.accepts(x.media)
+                    && (q.is_empty() || x.name.to_lowercase().contains(&q) || x.copies.iter().any(|c| c.path.to_lowercase().contains(&q)));
                 if hit {
                     v.order.push(i);
                 }
@@ -401,7 +418,6 @@ c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
     fn group_by_id(&self, id: u32) -> Option<usize> {
         self.groups.iter().position(|g| g.id == id)
     }
-
 
     /// Checkbox of a group: clears its selection, or brings back the
     /// automatic one.
@@ -476,7 +492,9 @@ c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
         }
         if self.is_mock() {
             let seed = g.seed;
-            let t = self.thumbs.tex.entry(seed).or_insert_with(|| Some((ctx.load_texture(format!("dupe-{seed}"), fake_photo(seed, 400, 300), egui::TextureOptions::LINEAR), 4.0 / 3.0)));
+            let t = self.thumbs.tex.entry(seed).or_insert_with(|| {
+                Some((ctx.load_texture(format!("dupe-{seed}"), fake_photo(seed, 400, 300), egui::TextureOptions::LINEAR), 4.0 / 3.0))
+            });
             return t.as_ref().map(|(t, a)| (t.id(), *a));
         }
         // the preview of a copy on this computer
@@ -490,7 +508,9 @@ c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
         if self.is_mock() || !self.meta_asked.insert(g.id) {
             return;
         }
-        let Some(c) = g.copies.iter().find(|c| matches!(self.places.get(c.place).and_then(|p| p.spec.as_ref()), Some(Spec::Local(_)))) else { return };
+        let Some(c) = g.copies.iter().find(|c| matches!(self.places.get(c.place).and_then(|p| p.spec.as_ref()), Some(Spec::Local(_)))) else {
+            return;
+        };
         let (id, path, meta) = (g.id, c.path.clone(), self.meta.clone());
         std::thread::spawn(move || {
             if let Some(m) = read_meta(&path) {
@@ -518,13 +538,13 @@ c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
 
     /// What the selected copies amount to, place by place.
     fn removal(&self) -> Vec<remove::Batch> {
-let at=|c:&Copy| self.places.get(c.place).and_then(|p|p.spec.as_ref());
+        let at = |c: &Copy| self.places.get(c.place).and_then(|p| p.spec.as_ref());
         let mut out = Vec::new();
         for g in self.found() {
             if g.marked() == 0 || g.none_kept() {
                 continue;
             }
-let target=|c:&Copy| at(c).map(|_|remove::Target{identity:c.identity,path:c.path.clone(),frees:!c.shares,mtime:c.mtime});
+            let target = |c: &Copy| at(c).map(|_| remove::Target { identity: c.identity, path: c.path.clone(), frees: !c.shares, mtime: c.mtime });
             let remove: Vec<_> = g.copies.iter().filter(|c| c.marked && !c.kept()).filter_map(target).collect();
             let keep: Vec<_> = g.copies.iter().filter(|c| !c.marked).filter_map(target).collect();
             if !remove.is_empty() {
@@ -538,29 +558,30 @@ let target=|c:&Copy| at(c).map(|_|remove::Target{identity:c.identity,path:c.path
 /// The place a scan target becomes on this screen.
 pub fn place_for(t: &Target) -> Place {
     match t {
-        Target::Volume(v) => Place { kind: PlaceKind::Disk, label: v.name.clone(), path: v.mount.clone(), spec: Some(Spec::Local(v.mount.clone().into())) },
-        Target::Folder(p) => Place {
-            kind: PlaceKind::Folder,
-            label: t.title(),
-            path: p.to_string_lossy().into_owned(),
-            spec: Some(Spec::Local(p.clone())),
-        },
+        Target::Volume(v) => {
+            Place { kind: PlaceKind::Disk, label: v.name.clone(), path: v.mount.clone(), spec: Some(Spec::Local(v.mount.clone().into())) }
+        }
+        Target::Folder(p) => {
+            Place { kind: PlaceKind::Folder, label: t.title(), path: p.to_string_lossy().into_owned(), spec: Some(Spec::Local(p.clone())) }
+        }
     }
 }
 
-fn reader(path:&str)->Option<image::ImageReader<std::io::BufReader<std::fs::File>>> {
-    let file=crate::storage::open(path.as_ref()).ok()?;
-    if file.metadata().ok()?.len()>64*1024*1024{return None}
-    let mut r=image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok()?;
-    let mut limits=image::Limits::default();
-    limits.max_alloc=Some(128*1024*1024);
-    limits.max_image_width=Some(16384);
-    limits.max_image_height=Some(16384);
+fn reader(path: &str) -> Option<image::ImageReader<std::io::BufReader<std::fs::File>>> {
+    let file = crate::storage::open(path.as_ref()).ok()?;
+    if file.metadata().ok()?.len() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let mut r = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
     r.limits(limits);
     Some(r)
 }
-fn read_meta(path:&str)->Option<Meta>{
-    Some(Meta{dims:Some(reader(path)?.into_dimensions().ok()?),..Meta::default()})
+fn read_meta(path: &str) -> Option<Meta> {
+    Some(Meta { dims: Some(reader(path)?.into_dimensions().ok()?), ..Meta::default() })
 }
 #[derive(Default)]
 struct Thumbs {
@@ -577,12 +598,12 @@ struct ThumbQueue {
     cv: Condvar,
     done: Mutex<Vec<(u32, Option<egui::ColorImage>)>>,
     ctx: Mutex<Option<egui::Context>>,
-    stop:std::sync::atomic::AtomicBool,
+    stop: std::sync::atomic::AtomicBool,
 }
 impl Drop for Thumbs {
-    fn drop(&mut self){
-        let _lock=self.shared.todo.lock().unwrap();
-        self.shared.stop.store(true,Ordering::Relaxed);
+    fn drop(&mut self) {
+        let _lock = self.shared.todo.lock().unwrap();
+        self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.cv.notify_all();
     }
 }
@@ -633,14 +654,16 @@ fn thumb_worker(q: Arc<ThumbQueue>) {
         let (id, path) = {
             let mut todo = q.todo.lock().unwrap();
             loop {
-if q.stop.load(Ordering::Relaxed){return}
+                if q.stop.load(Ordering::Relaxed) {
+                    return;
+                }
                 if let Some(j) = todo.pop() {
                     break j;
                 }
                 todo = q.cv.wait(todo).unwrap();
             }
         };
-let img=thumbnail(&path);
+        let img = thumbnail(&path);
         q.done.lock().unwrap().push((id, img));
         if let Some(ctx) = q.ctx.lock().unwrap().as_ref() {
             ctx.request_repaint();
@@ -648,9 +671,9 @@ let img=thumbnail(&path);
     }
 }
 
-fn thumbnail(path:&str)->Option<egui::ColorImage>{
-    let img=reader(path)?.decode().ok()?.thumbnail(480,480).to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))
+fn thumbnail(path: &str) -> Option<egui::ColorImage> {
+    let img = reader(path)?.decode().ok()?.thumbnail(480, 480).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
 }
 
 impl App {
@@ -713,7 +736,16 @@ impl App {
         let mut x = bar.left() + if cfg!(target_os = "macos") { self.chrome.1 + 18.0 } else { 14.0 };
         let cy = bar.center().y;
         let nav = 24.0;
-        if widgets::icon_button(ui, Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)), Id::new("dupes-back"), Icon::Back, &theme, true).clicked() {
+        if widgets::icon_button(
+            ui,
+            Rect::from_center_size(Pos2::new(x + nav / 2.0, cy), Vec2::splat(nav)),
+            Id::new("dupes-back"),
+            Icon::Back,
+            &theme,
+            true,
+        )
+        .clicked()
+        {
             self.screen = Screen::Home;
             self.sfx(Sfx::BlipDown);
         }
@@ -755,19 +787,30 @@ impl App {
         p.text(Pos2::new(inner.right(), inner.top() + 2.0), Align2::RIGHT_TOP, tr("CAN BE FREED"), bold(11.0), theme.text_faint);
         let shown = ui.ctx().animate_value_with_time(Id::new("dupes-freed"), freed as f32, 0.35);
         p.text(Pos2::new(inner.right(), inner.top() + 18.0), Align2::RIGHT_TOP, fmt_size(shown as u64), display(30.0), theme.text);
-        p.text(Pos2::new(inner.right(), inner.top() + 58.0), Align2::RIGHT_TOP, trf("of {size} in extra copies", &[("size", &fmt_size(extra))]), font(12.0), theme.text_dim);
-        p.line_segment([Pos2::new(left.right() + 12.0, inner.top() + 2.0), Pos2::new(left.right() + 12.0, inner.bottom() - 2.0)], Stroke::new(1.0, with_alpha(theme.stroke, 0.6)));
+        p.text(
+            Pos2::new(inner.right(), inner.top() + 58.0),
+            Align2::RIGHT_TOP,
+            trf("of {size} in extra copies", &[("size", &fmt_size(extra))]),
+            font(12.0),
+            theme.text_dim,
+        );
+        p.line_segment(
+            [Pos2::new(left.right() + 12.0, inner.top() + 2.0), Pos2::new(left.right() + 12.0, inner.bottom() - 2.0)],
+            Stroke::new(1.0, with_alpha(theme.stroke, 0.6)),
+        );
 
         // places
         p.text(left.left_top(), Align2::LEFT_TOP, tr("COMPARING"), bold(11.0), theme.text_faint);
         // how thorough: samples (fast) or every byte
         {
-            let label="Full file hashing";
+            let label = "Full file hashing";
             let lw = p.layout_no_wrap(label.to_string(), font(11.5), Color32::WHITE).size().x;
             let track = Rect::from_min_size(Pos2::new(left.right() - 26.0, left.top() - 1.0), Vec2::new(26.0, 15.0));
             let hit = Rect::from_min_max(Pos2::new(track.left() - lw - 8.0, track.top() - 3.0), track.right_bottom() + Vec2::new(0.0, 3.0));
             let id = Id::new("dupes-exact");
-let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by default. Sampling can miss differences. Trash always requires a byte-for-byte match.");
+            let resp = ui
+                .interact(hit, id, Sense::click())
+                .on_hover_text("Full hashing is on by default. Sampling can miss differences. Trash always requires a byte-for-byte match.");
             if resp.clicked() {
                 d.exact = !d.exact;
                 if !matches!(d.run, Run::Idle | Run::Mock(_)) {
@@ -781,7 +824,13 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
             let t = ui.ctx().animate_bool_with_time(id, d.exact, 0.15);
             let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.1);
             let p = ui.painter();
-            p.text(Pos2::new(track.left() - 7.0, track.center().y), Align2::RIGHT_CENTER, label, font(11.5), lerp_color(theme.text_faint, theme.text, t.max(h * 0.6)));
+            p.text(
+                Pos2::new(track.left() - 7.0, track.center().y),
+                Align2::RIGHT_CENTER,
+                label,
+                font(11.5),
+                lerp_color(theme.text_faint, theme.text, t.max(h * 0.6)),
+            );
             p.rect_filled(track, cr(7.5), lerp_color(theme.surface_hi, theme.accent, t));
             p.circle_filled(Pos2::new(track.left() + 7.5 + t * 11.0, track.center().y), 5.5, Color32::WHITE);
         }
@@ -825,7 +874,12 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
             let xh = ui.ctx().animate_bool_with_time(id.with("xh"), xr_resp.hovered(), 0.1);
             let p = ui.painter();
             p.circle_filled(xr.center(), 9.0, with_alpha(theme.surface_hi, xh));
-            widgets::draw_icon(p, Icon::Close, Rect::from_center_size(xr.center(), Vec2::splat(7.0)), lerp_color(theme.text_faint, theme.text, xh.max(h * 0.5)));
+            widgets::draw_icon(
+                p,
+                Icon::Close,
+                Rect::from_center_size(xr.center(), Vec2::splat(7.0)),
+                lerp_color(theme.text_faint, theme.text, xh.max(h * 0.5)),
+            );
             if xr_resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -844,9 +898,20 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
         p.rect_stroke(add, cr(14.0), Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.9), theme.accent, h)), egui::StrokeKind::Inside);
         p.rect_filled(add, cr(14.0), with_alpha(theme.accent, 0.12 * h));
         let plus_x = if wide_add { add.left() + 16.0 } else { add.center().x };
-        widgets::draw_icon(p, Icon::Plus, Rect::from_center_size(Pos2::new(plus_x, add.center().y), Vec2::splat(11.0)), lerp_color(theme.text_dim, theme.accent, h));
+        widgets::draw_icon(
+            p,
+            Icon::Plus,
+            Rect::from_center_size(Pos2::new(plus_x, add.center().y), Vec2::splat(11.0)),
+            lerp_color(theme.text_dim, theme.accent, h),
+        );
         if wide_add {
-            p.text(Pos2::new(add.left() + 28.0, add.center().y), Align2::LEFT_CENTER, tr("Add place"), bold(12.5), lerp_color(theme.text_dim, theme.text, h));
+            p.text(
+                Pos2::new(add.left() + 28.0, add.center().y),
+                Align2::LEFT_CENTER,
+                tr("Add place"),
+                bold(12.5),
+                lerp_color(theme.text_dim, theme.text, h),
+            );
         }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -855,7 +920,13 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
             d.add_menu = if d.add_menu.is_some() { None } else { Some(add.left_bottom() + Vec2::new(0.0, 6.0)) };
         }
         if d.places.is_empty() {
-            ui.painter().text(Pos2::new(add.right() + 12.0, add.center().y), Align2::LEFT_CENTER, "Local folders and disks", font(12.0), theme.text_faint);
+            ui.painter().text(
+                Pos2::new(add.right() + 12.0, add.center().y),
+                Align2::LEFT_CENTER,
+                "Local folders and disks",
+                font(12.0),
+                theme.text_faint,
+            );
         }
         if let Some(k) = remove {
             d.remove_place(k);
@@ -874,15 +945,28 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                 let text = if frac >= 1.0 {
                     trf("Done · {files} files compared, {groups} sets of duplicates", &[("files", &fmt_count(FILES)), ("groups", &fmt_count(groups))])
                 } else if walk < 1.0 {
-                    trf("Listing files · {files} files · {size}", &[("files", &fmt_count_compact((FILES as f32 * walk) as u64)), ("size", &fmt_size((BYTES as f32 * walk) as u64))])
+                    trf(
+                        "Listing files · {files} files · {size}",
+                        &[("files", &fmt_count_compact((FILES as f32 * walk) as u64)), ("size", &fmt_size((BYTES as f32 * walk) as u64))],
+                    )
                 } else {
-                    trf("Comparing {n} files of the same size · {read} of {total}", &[("n", &fmt_count(2387)), ("read", &fmt_size((BYTES as f32 * 0.04 * (frac - 0.3) / 0.7) as u64)), ("total", &fmt_size((BYTES as f32 * 0.04) as u64))])
+                    trf(
+                        "Comparing {n} files of the same size · {read} of {total}",
+                        &[
+                            ("n", &fmt_count(2387)),
+                            ("read", &fmt_size((BYTES as f32 * 0.04 * (frac - 0.3) / 0.7) as u64)),
+                            ("total", &fmt_size((BYTES as f32 * 0.04) as u64)),
+                        ],
+                    )
                 };
                 (text, Some(frac), frac >= 1.0)
             }
             (Run::Real { .. }, Some(st)) if !d.stale => {
                 let text = if st.done {
-                    let mut t = trf("Done in {time} · {files} files, {groups} sets of duplicates", &[("time", &fmt_elapsed(st.elapsed)), ("files", &fmt_count(st.files)), ("groups", &fmt_count(groups))]);
+                    let mut t = trf(
+                        "Done in {time} · {files} files, {groups} sets of duplicates",
+                        &[("time", &fmt_elapsed(st.elapsed)), ("files", &fmt_count(st.files)), ("groups", &fmt_count(groups))],
+                    );
                     if st.errors > 0 {
                         t += &trf(" · {n} could not be read", &[("n", &fmt_count(st.errors))]);
                     }
@@ -890,7 +974,10 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                 } else if st.walking {
                     trf("Listing files · {files} files · {size}", &[("files", &fmt_count_compact(st.files)), ("size", &fmt_size(st.bytes))])
                 } else {
-                    trf("Comparing {n} files of the same size · {read} of {total}", &[("n", &fmt_count(st.candidates)), ("read", &fmt_size(st.read)), ("total", &fmt_size(st.to_read))])
+                    trf(
+                        "Comparing {n} files of the same size · {read} of {total}",
+                        &[("n", &fmt_count(st.candidates)), ("read", &fmt_size(st.read)), ("total", &fmt_size(st.to_read))],
+                    )
                 };
                 (text, st.fraction(), st.done)
             }
@@ -911,7 +998,9 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
             let st = widgets::truncate(p, hint, &font(12.0), btn.left() - left.left() - 12.0);
             p.text(Pos2::new(left.left(), line_y + 6.0), Align2::LEFT_CENTER, st, font(12.0), theme.text_dim);
             let label = if d.stale { tr("Compare again") } else { tr("Find duplicates") };
-            if widgets::button_ex(ui, btn, Id::new("dupes-start"), label, Some(Icon::Search), BtnStyle::Primary, &theme, !d.places.is_empty()).clicked() {
+            if widgets::button_ex(ui, btn, Id::new("dupes-start"), label, Some(Icon::Search), BtnStyle::Primary, &theme, !d.places.is_empty())
+                .clicked()
+            {
                 d.start();
                 self.sfx(Sfx::Blip);
             }
@@ -920,7 +1009,11 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
         let action = Rect::from_center_size(Pos2::new(left.right() - 12.0, line_y + 6.0), Vec2::splat(24.0));
         let bar = Rect::from_min_size(Pos2::new(left.left(), line_y + 13.0), Vec2::new(left.width() - 34.0, 5.0));
         if !done {
-            p.circle_filled(Pos2::new(left.left() + 4.0, line_y), 3.5, with_alpha(theme.accent2, 0.6 + 0.4 * ((self.time * 4.0).sin() as f32 * 0.5 + 0.5)));
+            p.circle_filled(
+                Pos2::new(left.left() + 4.0, line_y),
+                3.5,
+                with_alpha(theme.accent2, 0.6 + 0.4 * ((self.time * 4.0).sin() as f32 * 0.5 + 0.5)),
+            );
         } else {
             widgets::draw_icon(p, Icon::Check, Rect::from_center_size(Pos2::new(left.left() + 5.0, line_y), Vec2::splat(11.0)), theme.ok);
         }
@@ -971,11 +1064,22 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                 let hh = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.08);
                 let p = ui.painter();
                 p.rect_filled(rr, cr(8.0), with_alpha(theme.accent, 0.85 * hh));
-                widgets::draw_icon(p, *icon, Rect::from_center_size(Pos2::new(rr.left() + 20.0, rr.center().y), Vec2::splat(16.0)), lerp_color(theme.accent, Color32::WHITE, hh));
+                widgets::draw_icon(
+                    p,
+                    *icon,
+                    Rect::from_center_size(Pos2::new(rr.left() + 20.0, rr.center().y), Vec2::splat(16.0)),
+                    lerp_color(theme.accent, Color32::WHITE, hh),
+                );
                 let t = widgets::truncate(p, title, &bold(13.0), rr.width() - 52.0);
                 p.text(Pos2::new(rr.left() + 42.0, rr.top() + 14.0), Align2::LEFT_CENTER, t, bold(13.0), lerp_color(theme.text, Color32::WHITE, hh));
                 let st = widgets::truncate(p, sub, &font(11.5), rr.width() - 52.0);
-                p.text(Pos2::new(rr.left() + 42.0, rr.top() + 31.0), Align2::LEFT_CENTER, st, font(11.5), lerp_color(theme.text_dim, Color32::WHITE, hh));
+                p.text(
+                    Pos2::new(rr.left() + 42.0, rr.top() + 31.0),
+                    Align2::LEFT_CENTER,
+                    st,
+                    font(11.5),
+                    lerp_color(theme.text_dim, Color32::WHITE, hh),
+                );
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -1012,7 +1116,13 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
         // keyboard: ↑↓ move, → open, ← close, space checks
         if self.modal.is_none() && !ctx.egui_wants_keyboard_input() && !lines.is_empty() {
             let (up, down, open, close, space) = ui.input(|i| {
-                (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::Space))
+                (
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::ArrowRight),
+                    i.key_pressed(egui::Key::ArrowLeft),
+                    i.key_pressed(egui::Key::Space),
+                )
             });
             let cur = lines.iter().position(|l| d.is_selected(l));
             if up || down {
@@ -1107,7 +1217,14 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if !expanded || h > 0.0 {
-                        lp.rect_filled(rr, cr(10.0), with_alpha(if sel { lerp_color(theme.surface_hi, theme.accent, 0.18) } else { theme.surface_hi }, h * if expanded { 0.6 } else { 1.0 }));
+                        lp.rect_filled(
+                            rr,
+                            cr(10.0),
+                            with_alpha(
+                                if sel { lerp_color(theme.surface_hi, theme.accent, 0.18) } else { theme.surface_hi },
+                                h * if expanded { 0.6 } else { 1.0 },
+                            ),
+                        );
                     }
                     if appear < 1.0 {
                         lp.rect_filled(rr, cr(10.0), with_alpha(theme.accent, 0.22 * (1.0 - appear)));
@@ -1115,7 +1232,13 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                     let a = appear;
                     // checkbox
                     let cb = Rect::from_center_size(Pos2::new(rr.left() + 20.0, rr.center().y), Vec2::splat(18.0));
-                    let state = if g.marked() == 0 { 0 } else if g.marked() + 1 >= g.copies.len() || g.none_kept() { 2 } else { 1 };
+                    let state = if g.marked() == 0 {
+                        0
+                    } else if g.marked() + 1 >= g.copies.len() || g.none_kept() {
+                        2
+                    } else {
+                        1
+                    };
                     let cb_resp = ui.interact(cb.expand(4.0).intersect(list), id.with("cb"), Sense::click());
                     draw_checkbox(&lp, cb, state, cb_resp.hovered(), &theme, a);
                     // chevron
@@ -1146,12 +1269,29 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                     }
                     let sub = widgets::truncate(&lp, &sub, &font(11.5), room);
                     lp.text(Pos2::new(tx, rr.center().y + 10.0), Align2::LEFT_CENTER, sub, font(11.5), with_alpha(theme.text_faint, a));
-                    lp.text(Pos2::new(rr.right() - 16.0, rr.center().y - 9.0), Align2::RIGHT_CENTER, size_txt, bold(13.0), with_alpha(if freed > 0 { theme.text } else { theme.text_faint }, a));
-                    lp.text(Pos2::new(rr.right() - 16.0, rr.center().y + 10.0), Align2::RIGHT_CENTER, trf("{size} each", &[("size", &fmt_size(g.size))]), font(11.5), with_alpha(theme.text_faint, a));
+                    lp.text(
+                        Pos2::new(rr.right() - 16.0, rr.center().y - 9.0),
+                        Align2::RIGHT_CENTER,
+                        size_txt,
+                        bold(13.0),
+                        with_alpha(if freed > 0 { theme.text } else { theme.text_faint }, a),
+                    );
+                    lp.text(
+                        Pos2::new(rr.right() - 16.0, rr.center().y + 10.0),
+                        Align2::RIGHT_CENTER,
+                        trf("{size} each", &[("size", &fmt_size(g.size))]),
+                        font(11.5),
+                        with_alpha(theme.text_faint, a),
+                    );
                     if g.none_kept() {
                         let wx = rr.right() - 16.0 - sw - 16.0;
                         lp.text(Pos2::new(wx, rr.center().y), Align2::RIGHT_CENTER, tr("no copy kept"), bold(11.5), theme.danger);
-                        widgets::draw_icon(&lp, Icon::Warning, Rect::from_center_size(Pos2::new(wx - 92.0, rr.center().y), Vec2::splat(13.0)), theme.danger);
+                        widgets::draw_icon(
+                            &lp,
+                            Icon::Warning,
+                            Rect::from_center_size(Pos2::new(wx - 92.0, rr.center().y), Vec2::splat(13.0)),
+                            theme.danger,
+                        );
                     }
                     if cb_resp.clicked() {
                         click = Some((*l, 1));
@@ -1172,8 +1312,14 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                     lp.rect_filled(rr, cr(8.0), with_alpha(if sel { lerp_color(theme.surface_hi, theme.accent, 0.22) } else { theme.surface_hi }, h));
                     // tree guide
                     let gx = list.left() + 44.0 - 0.5;
-                    lp.line_segment([Pos2::new(gx, y - 2.0), Pos2::new(gx, y + if ci + 1 == g.copies.len() { COPY_H / 2.0 } else { COPY_H })], Stroke::new(1.0, with_alpha(theme.stroke, 0.8)));
-                    lp.line_segment([Pos2::new(gx, rr.center().y), Pos2::new(gx + 8.0, rr.center().y)], Stroke::new(1.0, with_alpha(theme.stroke, 0.8)));
+                    lp.line_segment(
+                        [Pos2::new(gx, y - 2.0), Pos2::new(gx, y + if ci + 1 == g.copies.len() { COPY_H / 2.0 } else { COPY_H })],
+                        Stroke::new(1.0, with_alpha(theme.stroke, 0.8)),
+                    );
+                    lp.line_segment(
+                        [Pos2::new(gx, rr.center().y), Pos2::new(gx + 8.0, rr.center().y)],
+                        Stroke::new(1.0, with_alpha(theme.stroke, 0.8)),
+                    );
                     let cb = Rect::from_center_size(Pos2::new(rr.left() + 22.0, rr.center().y), Vec2::splat(16.0));
                     let cb_resp = ui.interact(cb.expand(4.0).intersect(list), id.with("cb"), if c.locked { Sense::hover() } else { Sense::click() });
                     if c.locked {
@@ -1196,7 +1342,12 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
                         x += tag(&lp, Pos2::new(x, rr.center().y), tr("CLONE"), theme.text_dim, &theme) + 8.0;
                     }
                     let place_icon = place_icon(d.places.get(c.place).map(|p| p.kind).unwrap_or(PlaceKind::Folder));
-                    widgets::draw_icon(&lp, place_icon, Rect::from_center_size(Pos2::new(x + 7.0, rr.center().y), Vec2::splat(13.0)), place_color(c.place, &theme));
+                    widgets::draw_icon(
+                        &lp,
+                        place_icon,
+                        Rect::from_center_size(Pos2::new(x + 7.0, rr.center().y), Vec2::splat(13.0)),
+                        place_color(c.place, &theme),
+                    );
                     x += 22.0;
                     let date = fmt_date(c.modified);
                     let dw = lp.layout_no_wrap(date.clone(), font(11.5), theme.text).size().x;
@@ -1251,11 +1402,17 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
         let p = ui.painter();
         let bg = lerp_color(theme.bg_top, theme.bg_bottom, ((list.bottom() - p.clip_rect().top()) / p.clip_rect().height().max(1.0)).clamp(0.0, 1.0));
         if d.scroll > 0.0 {
-            let bg_top = lerp_color(theme.bg_top, theme.bg_bottom, ((list.top() - p.clip_rect().top()) / p.clip_rect().height().max(1.0)).clamp(0.0, 1.0));
+            let bg_top =
+                lerp_color(theme.bg_top, theme.bg_bottom, ((list.top() - p.clip_rect().top()) / p.clip_rect().height().max(1.0)).clamp(0.0, 1.0));
             widgets::vgradient(p, Rect::from_min_size(list.left_top(), Vec2::new(list.width() - 8.0, 14.0)), bg_top, with_alpha(bg_top, 0.0));
         }
         if d.scroll < max_scroll {
-            widgets::vgradient(p, Rect::from_min_max(Pos2::new(list.left(), list.bottom() - 18.0), Pos2::new(list.right() - 8.0, list.bottom())), with_alpha(bg, 0.0), bg);
+            widgets::vgradient(
+                p,
+                Rect::from_min_max(Pos2::new(list.left(), list.bottom() - 18.0), Pos2::new(list.right() - 8.0, list.bottom())),
+                with_alpha(bg, 0.0),
+                bg,
+            );
         }
     }
 
@@ -1270,11 +1427,17 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
         if n == 0 {
             p.text(Pos2::new(x, r.center().y), Align2::LEFT_CENTER, tr("Check the copies you want to remove"), font(13.0), theme.text_dim);
         } else {
-            p.text(Pos2::new(x, r.center().y - 9.0), Align2::LEFT_CENTER, trf("{n} copies selected", &[("n", &fmt_count(n as u64))]), bold(13.5), theme.text);
+            p.text(
+                Pos2::new(x, r.center().y - 9.0),
+                Align2::LEFT_CENTER,
+                trf("{n} copies selected", &[("n", &fmt_count(n as u64))]),
+                bold(13.5),
+                theme.text,
+            );
             let sub = if unsafe_groups > 0 {
                 (trf("{n} files would lose every copy", &[("n", &unsafe_groups)]), theme.danger)
             } else {
-                (format!("{} selected",fmt_size(bytes)), theme.text_dim)
+                (format!("{} selected", fmt_size(bytes)), theme.text_dim)
             };
             p.text(Pos2::new(x, r.center().y + 10.0), Align2::LEFT_CENTER, sub.0, font(12.0), sub.1);
         }
@@ -1299,8 +1462,19 @@ let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by
             }
         }
         let ready = n > 0 && unsafe_groups == 0 && !d.is_scanning() && d.removing.is_none();
-if widgets::button_ex(ui,trash,Id::new("dupes-trash"),"Review copies…",Some(Icon::Trash),BtnStyle::Danger,&theme,ready && !d.stale && !d.is_mock()).clicked(){
-            self.review(None,crate::delete::Selection::Duplicates(d.removal()));
+        if widgets::button_ex(
+            ui,
+            trash,
+            Id::new("dupes-trash"),
+            "Review copies…",
+            Some(Icon::Trash),
+            BtnStyle::Danger,
+            &theme,
+            ready && !d.stale && !d.is_mock(),
+        )
+        .clicked()
+        {
+            self.review(None, crate::delete::Selection::Duplicates(d.removal()));
         }
     }
 }
@@ -1316,9 +1490,17 @@ fn dupes_toolbar(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) {
         let p = ui.painter();
         p.rect_filled(field, cr(8.0), lerp_color(with_alpha(theme.bg_bottom, 0.55), with_alpha(theme.bg_bottom, 0.9), t));
         p.rect_stroke(field, cr(8.0), Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.9), theme.accent, t)), egui::StrokeKind::Inside);
-        widgets::draw_icon(p, Icon::Search, Rect::from_center_size(Pos2::new(field.left() + 17.0, field.center().y), Vec2::splat(14.0)), lerp_color(theme.text_faint, theme.accent, t));
+        widgets::draw_icon(
+            p,
+            Icon::Search,
+            Rect::from_center_size(Pos2::new(field.left() + 17.0, field.center().y), Vec2::splat(14.0)),
+            lerp_color(theme.text_faint, theme.accent, t),
+        );
     }
-    let inner = Rect::from_min_max(Pos2::new(field.left() + 32.0, field.top()), Pos2::new(field.right() - if d.search.is_empty() { 10.0 } else { 30.0 }, field.bottom()));
+    let inner = Rect::from_min_max(
+        Pos2::new(field.left() + 32.0, field.top()),
+        Pos2::new(field.right() - if d.search.is_empty() { 10.0 } else { 30.0 }, field.bottom()),
+    );
     let edit = egui::TextEdit::singleline(&mut d.search)
         .id(id)
         .frame(egui::Frame::NONE)
@@ -1344,7 +1526,11 @@ fn dupes_toolbar(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) {
     let p = ui.painter().clone();
     let widths: Vec<f32> = segs
         .iter()
-        .map(|(f, l)| p.layout_no_wrap(l.to_string(), bold(12.5), Color32::WHITE).size().x + p.layout_no_wrap(counts(*f).to_string(), font(11.5), Color32::WHITE).size().x + 30.0)
+        .map(|(f, l)| {
+            p.layout_no_wrap(l.to_string(), bold(12.5), Color32::WHITE).size().x
+                + p.layout_no_wrap(counts(*f).to_string(), font(11.5), Color32::WHITE).size().x
+                + 30.0
+        })
         .collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0;
     let seg_rect = Rect::from_min_size(Pos2::new(field.right() + 12.0, r.top()), Vec2::new(total, r.height()));
@@ -1361,7 +1547,13 @@ fn dupes_toolbar(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) {
         let lc = lerp_color(theme.text_dim, theme.text, on.max(h));
         let lw = p.layout_no_wrap(label.to_string(), bold(12.5), lc).size().x;
         p.text(Pos2::new(rr.left() + 10.0, rr.center().y), Align2::LEFT_CENTER, *label, bold(12.5), lc);
-        p.text(Pos2::new(rr.left() + 16.0 + lw, rr.center().y), Align2::LEFT_CENTER, counts(*f).to_string(), font(11.5), lerp_color(theme.text_faint, theme.accent, on));
+        p.text(
+            Pos2::new(rr.left() + 16.0 + lw, rr.center().y),
+            Align2::LEFT_CENTER,
+            counts(*f).to_string(),
+            font(11.5),
+            lerp_color(theme.text_faint, theme.accent, on),
+        );
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1386,7 +1578,12 @@ fn dupes_toolbar(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) {
         let h = ui.ctx().animate_bool_with_time(sid, resp.hovered(), 0.1);
         p.rect_filled(sr, cr(8.0), with_alpha(theme.surface_hi, 0.8 * h));
         p.text(Pos2::new(sr.left() + 12.0, sr.center().y), Align2::LEFT_CENTER, label, bold(12.5), lerp_color(theme.text_dim, theme.text, h));
-        widgets::draw_icon(&p, Icon::Expand, Rect::from_center_size(Pos2::new(sr.right() - 16.0, sr.center().y), Vec2::splat(10.0)), theme.text_faint);
+        widgets::draw_icon(
+            &p,
+            Icon::Expand,
+            Rect::from_center_size(Pos2::new(sr.right() - 16.0, sr.center().y), Vec2::splat(10.0)),
+            theme.text_faint,
+        );
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1441,7 +1638,12 @@ fn dupes_rules(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) -> f32 {
         let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.1);
         let on = ui.ctx().animate_bool_with_time(id.with("on"), rule.on, 0.15);
         p.rect_filled(rr, cr(14.0), lerp_color(with_alpha(theme.bg_bottom, 0.5), with_alpha(theme.ok, 0.16), on));
-        p.rect_stroke(rr, cr(14.0), Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.9), with_alpha(theme.ok, 0.6), on)), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            rr,
+            cr(14.0),
+            Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.9), with_alpha(theme.ok, 0.6), on)),
+            egui::StrokeKind::Inside,
+        );
         if h > 0.0 {
             p.rect_filled(rr, cr(14.0), with_alpha(theme.surface_hi, 0.35 * h));
         }
@@ -1453,7 +1655,12 @@ fn dupes_rules(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) -> f32 {
         let x_resp = ui.interact(xr, id.with("x"), Sense::click());
         let xh = ui.ctx().animate_bool_with_time(id.with("xh"), x_resp.hovered(), 0.1);
         p.circle_filled(xr.center(), 9.0, with_alpha(theme.surface_hi, xh));
-        widgets::draw_icon(&p, Icon::Close, Rect::from_center_size(xr.center(), Vec2::splat(7.0)), lerp_color(theme.text_faint, theme.text, xh.max(h * 0.6)));
+        widgets::draw_icon(
+            &p,
+            Icon::Close,
+            Rect::from_center_size(xr.center(), Vec2::splat(7.0)),
+            lerp_color(theme.text_faint, theme.text, xh.max(h * 0.6)),
+        );
         if resp.hovered() || x_resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1489,7 +1696,12 @@ fn dupes_rules(ui: &mut Ui, r: Rect, d: &mut DupesUi, theme: &Theme) -> f32 {
         let resp = ui.interact(rr, id, Sense::click());
         let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.1);
         p.rect_stroke(rr, cr(14.0), Stroke::new(1.0, lerp_color(with_alpha(theme.stroke, 0.9), theme.accent, h)), egui::StrokeKind::Inside);
-        widgets::draw_icon(&p, Icon::Plus, Rect::from_center_size(Pos2::new(rr.left() + 16.0, rr.center().y), Vec2::splat(10.0)), lerp_color(theme.text_dim, theme.accent, h));
+        widgets::draw_icon(
+            &p,
+            Icon::Plus,
+            Rect::from_center_size(Pos2::new(rr.left() + 16.0, rr.center().y), Vec2::splat(10.0)),
+            lerp_color(theme.text_dim, theme.accent, h),
+        );
         p.text(Pos2::new(rr.left() + 28.0, rr.center().y), Align2::LEFT_CENTER, label, bold(12.5), lerp_color(theme.text_dim, theme.text, h));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1539,7 +1751,12 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
         widgets::glow(&p, c, 70.0, with_alpha(theme.accent, 0.12));
         widgets::draw_icon(&p, Icon::Copies, Rect::from_center_size(c, Vec2::splat(44.0)), with_alpha(theme.accent, 0.8));
         p.text(c + Vec2::new(0.0, 52.0), Align2::CENTER_CENTER, tr("Pick a file to see it here"), bold(14.0), theme.text);
-        let g = p.layout("Preview local PNG, JPEG and GIF images. Select a group to see the paths of all copies.".to_string(), font(12.0), theme.text_dim, inner.width() - 40.0);
+        let g = p.layout(
+            "Preview local PNG, JPEG and GIF images. Select a group to see the paths of all copies.".to_string(),
+            font(12.0),
+            theme.text_dim,
+            inner.width() - 40.0,
+        );
         let gw = g.size().x;
         p.galley(Pos2::new(c.x - gw / 2.0, c.y + 66.0), g, theme.text_dim);
         return;
@@ -1594,8 +1811,9 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
     // open it, or show it in the Finder
     if sel_local {
         let open_r = Rect::from_center_size(Pos2::new(pr.right() - 22.0, pr.top() + 22.0), Vec2::splat(30.0));
-{let (r,icon,tip)=(open_r,Icon::Folder,tr("Reveal in Finder"));
-let id=Id::new("dupes-reveal");
+        {
+            let (r, icon, tip) = (open_r, Icon::Folder, tr("Reveal in Finder"));
+            let id = Id::new("dupes-reveal");
             let resp = ui.interact(r, id, Sense::click()).on_hover_text(tip);
             let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.1);
             p.circle_filled(r.center(), 15.0, with_alpha(Color32::BLACK, 0.4 + 0.25 * h));
@@ -1604,7 +1822,7 @@ let id=Id::new("dupes-reveal");
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if resp.clicked() {
-super::app::reveal(&sel_path);
+                super::app::reveal(&sel_path);
             }
         }
     }
@@ -1624,7 +1842,13 @@ super::app::reveal(&sel_path);
         Media::Audio => tr("Audio"),
         Media::Other => tr("File"),
     };
-    p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, trf("{kind} · {n} identical copies", &[("kind", &kind), ("n", &g.copies.len())]), font(12.0), theme.text_faint);
+    p.text(
+        Pos2::new(inner.left(), y),
+        Align2::LEFT_TOP,
+        trf("{kind} · {n} identical copies", &[("kind", &kind), ("n", &g.copies.len())]),
+        font(12.0),
+        theme.text_faint,
+    );
     y += 26.0;
 
     // facts
@@ -1646,7 +1870,8 @@ super::app::reveal(&sel_path);
         facts.push((tr("Fingerprint"), format!("{} … {}", &hx[..8], &hx[hx.len() - 8..])));
     }
     // as wide as the longest label (they vary a lot between languages)
-    let label_w = facts.iter().map(|(k, _)| p.layout_no_wrap(k.to_string(), font(12.0), Color32::WHITE).size().x).fold(0.0f32, f32::max).max(82.0) + 14.0;
+    let label_w =
+        facts.iter().map(|(k, _)| p.layout_no_wrap(k.to_string(), font(12.0), Color32::WHITE).size().x).fold(0.0f32, f32::max).max(82.0) + 14.0;
     let label_w = label_w.min(inner.width() * 0.45);
     for (k, v) in facts.iter() {
         p.text(Pos2::new(inner.left(), y), Align2::LEFT_TOP, *k, font(12.0), theme.text_faint);
@@ -1664,8 +1889,20 @@ super::app::reveal(&sel_path);
     let mut toggle = None;
     let mut pick = None;
     for (k, c) in g.copies.iter().enumerate() {
-        let label = if c.locked { tr("Library") } else if c.marked { tr("Remove") } else { tr("Keep") };
-        let col = if c.locked { theme.text_dim } else if c.marked { theme.danger } else { theme.ok };
+        let label = if c.locked {
+            tr("Library")
+        } else if c.marked {
+            tr("Remove")
+        } else {
+            tr("Keep")
+        };
+        let col = if c.locked {
+            theme.text_dim
+        } else if c.marked {
+            theme.danger
+        } else {
+            theme.ok
+        };
         let lw = p.layout_no_wrap(label.to_string(), bold(11.5), col).size().x;
         let left_x = inner.left() - 8.0;
         let tx = left_x + 46.0;
@@ -1750,16 +1987,36 @@ pub(super) fn card(p: &Painter, r: Rect, theme: &Theme) {
 /// 0 empty, 1 some, 2 checked.
 pub(super) fn draw_checkbox(p: &Painter, b: Rect, state: u8, hovered: bool, theme: &Theme, alpha: f32) {
     let fill = match state {
-        0 => if hovered { theme.surface_hi } else { with_alpha(theme.bg_bottom, 0.6) },
-        _ => if hovered { lighten(theme.accent, 0.06) } else { theme.accent },
+        0 => {
+            if hovered {
+                theme.surface_hi
+            } else {
+                with_alpha(theme.bg_bottom, 0.6)
+            }
+        }
+        _ => {
+            if hovered {
+                lighten(theme.accent, 0.06)
+            } else {
+                theme.accent
+            }
+        }
     };
     p.rect_filled(b, cr(5.0), with_alpha(fill, alpha));
     if state == 0 {
-        p.rect_stroke(b, cr(5.0), Stroke::new(1.2, with_alpha(if hovered { theme.accent } else { theme.text_faint }, alpha)), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            b,
+            cr(5.0),
+            Stroke::new(1.2, with_alpha(if hovered { theme.accent } else { theme.text_faint }, alpha)),
+            egui::StrokeKind::Inside,
+        );
     }
     match state {
         1 => {
-            p.line_segment([b.center() - Vec2::new(b.width() * 0.25, 0.0), b.center() + Vec2::new(b.width() * 0.25, 0.0)], Stroke::new(2.0, with_alpha(Color32::WHITE, alpha)));
+            p.line_segment(
+                [b.center() - Vec2::new(b.width() * 0.25, 0.0), b.center() + Vec2::new(b.width() * 0.25, 0.0)],
+                Stroke::new(2.0, with_alpha(Color32::WHITE, alpha)),
+            );
         }
         2 => widgets::draw_icon(p, Icon::Check, b.shrink(b.width() * 0.2), with_alpha(Color32::WHITE, alpha)),
         _ => {}
@@ -1791,7 +2048,12 @@ fn draw_thumb(p: &Painter, r: Rect, media: Media, tex: Option<(egui::TextureId, 
             p.add(RectShape::filled(r, cr(radius), with_alpha(Color32::WHITE, alpha)).with_texture(tex, cover_uv(aspect, 1.0)));
             if media == Media::Video {
                 p.circle_filled(r.center(), 8.0, with_alpha(Color32::BLACK, 0.45 * alpha));
-                widgets::draw_icon(p, Icon::Play, Rect::from_center_size(r.center() + Vec2::new(0.8, 0.0), Vec2::splat(8.0)), with_alpha(Color32::WHITE, alpha));
+                widgets::draw_icon(
+                    p,
+                    Icon::Play,
+                    Rect::from_center_size(r.center() + Vec2::new(0.8, 0.0), Vec2::splat(8.0)),
+                    with_alpha(Color32::WHITE, alpha),
+                );
             }
         }
         None => {
@@ -1969,15 +2231,29 @@ mod tests {
         let mut d = DupesUi::new();
         d.add_place(place_for(&Target::Folder("/p/Pictures".into())));
         d.add_place(place_for(&Target::Folder("/p/Backup".into())));
-        let f = |place, path: &str, mtime| FoundFile { place, path: path.into(), mtime,nanos:0,identity:(1,1), shares_data: false };
-        d.merge(vec![(0, vec![
-            FoundGroup { key: 1, size: 10, digest: "ab".into(), files: vec![f(0, "/p/Pictures/Photos Library.photoslibrary/originals/IMG_1.HEIC", 50), f(0, "/p/Pictures/Imports/IMG_1.HEIC", 10), f(1, "/p/Backup/IMG_1.HEIC", 20)] },
-            FoundGroup { key: 2, size: 7, digest: "cd".into(), files: vec![f(0, "/p/Pictures/a.mov", 10), f(1, "/p/Backup/x/a.mov", 20)] },
-        ])]);
-assert!(d.removal().is_empty());
-        for group in &mut d.groups{group.manual=false;}
+        let f = |place, path: &str, mtime| FoundFile { place, path: path.into(), mtime, nanos: 0, identity: (1, 1), shares_data: false };
+        d.merge(vec![(
+            0,
+            vec![
+                FoundGroup {
+                    key: 1,
+                    size: 10,
+                    digest: "ab".into(),
+                    files: vec![
+                        f(0, "/p/Pictures/Photos Library.photoslibrary/originals/IMG_1.HEIC", 50),
+                        f(0, "/p/Pictures/Imports/IMG_1.HEIC", 10),
+                        f(1, "/p/Backup/IMG_1.HEIC", 20),
+                    ],
+                },
+                FoundGroup { key: 2, size: 7, digest: "cd".into(), files: vec![f(0, "/p/Pictures/a.mov", 10), f(1, "/p/Backup/x/a.mov", 20)] },
+            ],
+        )]);
+        assert!(d.removal().is_empty());
+        for group in &mut d.groups {
+            group.manual = false;
+        }
         d.reapply();
-        let batches=d.removal();
+        let batches = d.removal();
         assert_eq!(batches.len(), 2);
         let lib = batches.iter().find(|b| b.size == 10).unwrap();
         // the library copy is kept, even though it is the newest

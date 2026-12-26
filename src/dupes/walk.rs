@@ -14,7 +14,8 @@ pub struct Found {
     pub mtime: i64,
     pub dev: u64,
     pub ino: u64,
-    pub nanos:i64, pub nlink:u32,
+    pub nanos: i64,
+    pub nlink: u32,
     /// APFS: id of the data shared with exact clones of this file.
     pub clone: Option<u64>,
 }
@@ -22,15 +23,28 @@ pub struct Found {
 /// Folders never worth looking into: version control internals, dependency
 /// caches, system bookkeeping and trash.
 const SKIP_DIRS: &[&str] = &[
-    ".git", ".hg", ".svn", "node_modules", ".Trash", ".Trashes", ".Spotlight-V100", ".fseventsd", ".DocumentRevisions-V100", ".TemporaryItems",
-    "$RECYCLE.BIN", "System Volume Information", ".cache", "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    ".Trash",
+    ".Trashes",
+    ".Spotlight-V100",
+    ".fseventsd",
+    ".DocumentRevisions-V100",
+    ".TemporaryItems",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    ".cache",
+    "__pycache__",
 ];
 
 /// Packages whose files belong together: deleting one breaks the whole.
 const SKIP_PACKAGES: &[&str] = &[".app", ".framework", ".bundle", ".plugin", ".kext", ".appex", ".xpc", ".dSYM", ".xcarchive", ".pkg"];
 
 fn skip_dir(name: &str) -> bool {
-    SKIP_DIRS.contains(&name) || SKIP_PACKAGES.iter().any(|ext| name.len() > ext.len() && name.to_ascii_lowercase().ends_with(&ext.to_ascii_lowercase()))
+    SKIP_DIRS.contains(&name)
+        || SKIP_PACKAGES.iter().any(|ext| name.len() > ext.len() && name.to_ascii_lowercase().ends_with(&ext.to_ascii_lowercase()))
 }
 
 pub struct Counters {
@@ -49,10 +63,13 @@ impl Default for Counters {
 /// for each regular file of at least `min_size` bytes. Stays on the device
 /// of `root` and never follows links.
 pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, counters: &Counters, emit: &(dyn Fn(Found) + Sync)) {
-    if !crate::storage::folder(root){ counters.errors.fetch_add(1,Ordering::Relaxed);return; }
-    let Ok(boundary)=crate::storage::Boundary::current() else{return};
-    let devices=platform::allowed_devices(root);
-    let skipped=platform::skip_paths(root);
+    if !crate::storage::folder(root) {
+        counters.errors.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let Ok(boundary) = crate::storage::Boundary::current() else { return };
+    let devices = platform::allowed_devices(root);
+    let skipped = platform::skip_paths(root);
     let queue: Mutex<(VecDeque<PathBuf>, usize)> = Mutex::new((VecDeque::from([root.to_path_buf()]), 0));
     let cv = Condvar::new();
     let work = || loop {
@@ -75,7 +92,12 @@ pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, cou
             }
         };
         let mut subdirs = Vec::new();
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| !skipped.contains(&dir) && boundary.check(&dir).is_ok_and(|m|m.is_dir()) && list(&dir, &devices, &boundary, min_size, counters, emit, &mut subdirs))).unwrap_or(false);
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            !skipped.contains(&dir)
+                && boundary.check(&dir).is_ok_and(|m| m.is_dir())
+                && list(&dir, &devices, &boundary, min_size, counters, emit, &mut subdirs)
+        }))
+        .unwrap_or(false);
         if !ok {
             counters.errors.fetch_add(1, Ordering::Relaxed);
         }
@@ -92,7 +114,15 @@ pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, cou
     });
 }
 
-fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size: u64, counters: &Counters, emit: &(dyn Fn(Found) + Sync), subdirs: &mut Vec<PathBuf>) -> bool {
+fn list(
+    dir: &Path,
+    devices: &[u64],
+    boundary: &crate::storage::Boundary,
+    min_size: u64,
+    counters: &Counters,
+    emit: &(dyn Fn(Found) + Sync),
+    subdirs: &mut Vec<PathBuf>,
+) -> bool {
     #[cfg(target_os = "macos")]
     if std::env::var_os("SQD_NO_BULK").is_none() {
         if let Ok(entries) = platform::list_bulk(dir) {
@@ -105,7 +135,7 @@ fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size
                         counters.bytes.fetch_add(e.len, Ordering::Relaxed);
                         if e.len >= min_size.max(1) {
                             let path = dir.join(&e.name).to_string_lossy().into_owned();
-                            emit(Found { path, size: e.len, mtime: e.mtime,nanos:e.nanos, dev: e.dev, ino: e.ino, nlink: e.nlink, clone: e.clone });
+                            emit(Found { path, size: e.len, mtime: e.mtime, nanos: e.nanos, dev: e.dev, ino: e.ino, nlink: e.nlink, clone: e.clone });
                         }
                     }
                     _ => {}
@@ -119,7 +149,7 @@ fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size
         let Ok(md) = boundary.check(&e.path()) else { continue };
         let name = e.file_name();
         if md.is_dir() {
-            let same_dev=id_of(&md).is_some_and(|(d,_,_)|devices.contains(&d));
+            let same_dev = id_of(&md).is_some_and(|(d, _, _)| devices.contains(&d));
             if same_dev && !skip_dir(&name.to_string_lossy()) {
                 subdirs.push(e.path());
             }
@@ -133,7 +163,16 @@ fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size
             if md.len() >= min_size.max(1) && e.path().to_str().is_some() {
                 let (dev, ino, nlink) = id_of(&md).unwrap_or((0, 0, 1));
                 let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-                emit(Found { path: e.path().to_string_lossy().into_owned(), size: md.len(), mtime,nanos:std::os::unix::fs::MetadataExt::mtime_nsec(&md),dev,ino,nlink, clone: None });
+                emit(Found {
+                    path: e.path().to_string_lossy().into_owned(),
+                    size: md.len(),
+                    mtime,
+                    nanos: std::os::unix::fs::MetadataExt::mtime_nsec(&md),
+                    dev,
+                    ino,
+                    nlink,
+                    clone: None,
+                });
             }
         }
     }

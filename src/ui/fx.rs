@@ -3,8 +3,8 @@
 use super::app::App;
 use super::theme::{lighten, with_alpha, Theme};
 use super::widgets::{self, bold, cr, font};
-use crate::sound::Sfx;
 use crate::i18n::tr;
+use crate::sound::Sfx;
 use crate::tree::fmt_size;
 use eframe::egui::{self, Align2, Color32, Id, LayerId, Order, Pos2, Rect, Shape, Stroke, Vec2};
 use std::f32::consts::TAU;

@@ -263,7 +263,14 @@ impl Rules {
                 }
                 let id = out.rules.len() as u32;
                 let before = out.pats.len();
-                let kinds = [(What::Cache, &r.cache), (What::Logs, &r.logs), (What::Temp, &r.temp), (What::Crash, &r.crash), (What::Build, &r.build), (What::Trash, &r.trash)];
+                let kinds = [
+                    (What::Cache, &r.cache),
+                    (What::Logs, &r.logs),
+                    (What::Temp, &r.temp),
+                    (What::Crash, &r.crash),
+                    (What::Build, &r.build),
+                    (What::Trash, &r.trash),
+                ];
                 for (what, keys) in kinds {
                     for key in keys {
                         out.add(env, key, id, what, false);
@@ -372,7 +379,11 @@ impl Rules {
                 Some(Comp::Deep) => self.push(out, st),
                 Some(Comp::Name { pat, literal }) => {
                     let hit = if *literal {
-                        if self.fold_case { pat.eq_ignore_ascii_case(name) } else { **pat == *name }
+                        if self.fold_case {
+                            pat.eq_ignore_ascii_case(name)
+                        } else {
+                            **pat == *name
+                        }
                     } else {
                         glob(pat, name, self.fold_case)
                     };
@@ -438,9 +449,11 @@ struct St {
 }
 
 fn has_file(dir: &Path, name: &str, fold_case: bool) -> bool {
-    if !crate::storage::folder(dir){return false;}
+    if !crate::storage::folder(dir) {
+        return false;
+    }
     if !name.contains(['*', '?', '[']) {
-        return crate::storage::checked(&dir.join(name)).is_ok_and(|m|m.is_file());
+        return crate::storage::checked(&dir.join(name)).is_ok_and(|m| m.is_file());
     }
     let pat = if fold_case { name.to_ascii_lowercase() } else { name.to_string() };
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| glob(pat.as_bytes(), e.file_name().to_string_lossy().as_bytes(), fold_case)))
@@ -556,7 +569,12 @@ mod tests {
 
     fn found(rules: &Rules, t: &Tree) -> Vec<String> {
         let safety = crate::safety::Rules::for_os(Os::current(), Some("/Users/ann"));
-        let mut v: Vec<String> = rules.find_with(t, &safety).hits.iter().map(|h| format!("{} {:?} {}", t.rel_components(h.node).join("/"), h.what, rules.rule(h.rule).name)).collect();
+        let mut v: Vec<String> = rules
+            .find_with(t, &safety)
+            .hits
+            .iter()
+            .map(|h| format!("{} {:?} {}", t.rel_components(h.node).join("/"), h.what, rules.rule(h.rule).name))
+            .collect();
         v.sort();
         v
     }
@@ -586,9 +604,26 @@ mod tests {
         );
         let t = tree(
             "/",
-            &["Users/ann/Library/Caches/com.app/", "Users/ann/Library/Caches/blob", "Users/ann/Library/Logs/x.log", "Users/ann/Library/Logs/keep.txt", "Users/ann/Library/Logs/dir.log/", "Users/ann/tmp-stuff/", "Users/ann/tmp-stuff2/", "Users/bob/Library/Caches/x/"],
+            &[
+                "Users/ann/Library/Caches/com.app/",
+                "Users/ann/Library/Caches/blob",
+                "Users/ann/Library/Logs/x.log",
+                "Users/ann/Library/Logs/keep.txt",
+                "Users/ann/Library/Logs/dir.log/",
+                "Users/ann/tmp-stuff/",
+                "Users/ann/tmp-stuff2/",
+                "Users/bob/Library/Caches/x/",
+            ],
         );
-        assert_eq!(found(&rules, &t), ["Users/ann/Library/Caches/blob Cache A", "Users/ann/Library/Caches/com.app Cache A", "Users/ann/Library/Logs/x.log Logs A", "Users/ann/tmp-stuff Temp B"]);
+        assert_eq!(
+            found(&rules, &t),
+            [
+                "Users/ann/Library/Caches/blob Cache A",
+                "Users/ann/Library/Caches/com.app Cache A",
+                "Users/ann/Library/Logs/x.log Logs A",
+                "Users/ann/tmp-stuff Temp B"
+            ]
+        );
         // the same from a scan of the home folder, or of the caches themselves
         let t = tree("/Users/ann", &["Library/Caches/com.app/", "Documents/a/"]);
         assert_eq!(found(&rules, &t), ["Library/Caches/com.app Cache A"]);
@@ -601,7 +636,14 @@ mod tests {
         let rules = Rules::compile(&[r#"{"rules": [{"name": "npm", "build": ["~/**/node_modules/"], "except": ["~/.*/", "~/Library/"]}]}"#], &mac());
         let t = tree(
             "/Users",
-            &["ann/p/node_modules/x/node_modules/", "ann/a/b/c/node_modules/", "ann/.nvm/node_modules/", "ann/Library/x/node_modules/", "ann/node_modules", "bob/node_modules/"],
+            &[
+                "ann/p/node_modules/x/node_modules/",
+                "ann/a/b/c/node_modules/",
+                "ann/.nvm/node_modules/",
+                "ann/Library/x/node_modules/",
+                "ann/node_modules",
+                "bob/node_modules/",
+            ],
         );
         assert_eq!(found(&rules, &t), ["ann/a/b/c/node_modules Build npm", "ann/p/node_modules Build npm"]);
         // an exception above the scanned folder still counts
@@ -620,7 +662,12 @@ mod tests {
         std::fs::write(dir.join("v/.venv/pyvenv.cfg"), "").unwrap();
         let home = dir.to_string_lossy().into_owned();
         let env = Env::new(Os::current(), Some(home.clone()), |_| None);
-        let rules = Rules::compile(&[r#"{"rules": [{"name": "npm", "build": ["~/**/node_modules/"], "beside": "package.json"}, {"name": "py", "build": ["~/**/.venv/"], "contains": "pyvenv.cfg"}]}"#], &env);
+        let rules = Rules::compile(
+            &[
+                r#"{"rules": [{"name": "npm", "build": ["~/**/node_modules/"], "beside": "package.json"}, {"name": "py", "build": ["~/**/.venv/"], "contains": "pyvenv.cfg"}]}"#,
+            ],
+            &env,
+        );
         let t = tree(&home, &["p/node_modules/", "q/node_modules/", "v/.venv/", "w/.venv/"]);
         assert_eq!(found(&rules, &t), ["p/node_modules Build npm", "v/.venv Build py"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -628,12 +675,25 @@ mod tests {
 
     #[test]
     fn windows_folders_and_case() {
-        let rules = Rules::compile(&[r#"{"os": "windows", "rules": [{"name": "Chrome", "cache": ["%LocalAppData%/Google/Chrome*/User Data/*/*Cache*/"]}, {"name": "Games", "logs": ["f:%ProgramFiles%/Game/**/*.log"]}]}"#], &windows());
+        let rules = Rules::compile(
+            &[
+                r#"{"os": "windows", "rules": [{"name": "Chrome", "cache": ["%LocalAppData%/Google/Chrome*/User Data/*/*Cache*/"]}, {"name": "Games", "logs": ["f:%ProgramFiles%/Game/**/*.log"]}]}"#,
+            ],
+            &windows(),
+        );
         let t = tree(
             "C:\\",
-            &["Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache/", "Users/ann/AppData/Local/Google/Chrome/User Data/Default/History", "Program Files (x86)/Game/a/b/RUN.LOG", "Program Files/Game/x.txt"],
+            &[
+                "Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache/",
+                "Users/ann/AppData/Local/Google/Chrome/User Data/Default/History",
+                "Program Files (x86)/Game/a/b/RUN.LOG",
+                "Program Files/Game/x.txt",
+            ],
         );
-        assert_eq!(found(&rules, &t), ["Program Files (x86)/Game/a/b/RUN.LOG Logs Games", "Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache Cache Chrome"]);
+        assert_eq!(
+            found(&rules, &t),
+            ["Program Files (x86)/Game/a/b/RUN.LOG Logs Games", "Users/ann/AppData/Local/Google/Chrome/User Data/Default/GPUCache Cache Chrome"]
+        );
         // the same rules mean nothing on a Mac
         assert!(Rules::compile(&[r#"{"os": "windows", "rules": [{"name": "x", "cache": ["%LocalAppData%/x/"]}]}"#], &mac()).pats.is_empty());
     }
@@ -652,7 +712,9 @@ mod tests {
 
     #[test]
     fn builtin_rules_parse_and_are_safe() {
-        for (env, files) in [(mac(), vec![COMMON]), (Env::new(Os::Linux, Some("/home/ann".into()), |_| None), vec![COMMON]), (windows(), vec![COMMON, WINDOWS])] {
+        for (env, files) in
+            [(mac(), vec![COMMON]), (Env::new(Os::Linux, Some("/home/ann".into()), |_| None), vec![COMMON]), (windows(), vec![COMMON, WINDOWS])]
+        {
             for f in &files {
                 let parsed: FileJson = serde_json::from_str(f).unwrap_or_else(|e| panic!("{e}"));
                 assert!(!parsed.rules.is_empty());
@@ -662,7 +724,11 @@ mod tests {
             // nothing that would take a whole user folder or system folder
             let safety = crate::safety::Rules::for_os(env.os, env.home.as_deref());
             for p in rules.pats.iter().filter(|p| !p.deny && p.comps.iter().all(|c| matches!(c, Comp::Name { literal: true, .. }))) {
-                let path: Vec<String> = p.comps.iter().map(|c| if let Comp::Name { pat, .. } = c { String::from_utf8_lossy(pat).into_owned() } else { unreachable!() }).collect();
+                let path: Vec<String> = p
+                    .comps
+                    .iter()
+                    .map(|c| if let Comp::Name { pat, .. } = c { String::from_utf8_lossy(pat).into_owned() } else { unreachable!() })
+                    .collect();
                 let path = if env.os == Os::Windows { format!("{}\\{}", path[0], path[1..].join("\\")) } else { format!("/{}", path.join("/")) };
                 assert!(!safety.check(&path).is_forbidden(), "{path} ({})", rules.rules[p.rule as usize].name);
             }

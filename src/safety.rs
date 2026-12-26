@@ -42,7 +42,9 @@ impl Os {
 /// `\\.\` prefixes, so every spelling of a place compares equal.
 fn norm(p: &str, os: Os) -> String {
     let mut s = p.replace('\\', "/");
-    if os==Os::Mac{s=s.to_lowercase();}
+    if os == Os::Mac {
+        s = s.to_lowercase();
+    }
     let mut keep = 0; // leading parts `..` can't climb above: a drive, or a UNC server and share
     let mut verbatim = false;
     if os == Os::Windows {
@@ -58,7 +60,13 @@ fn norm(p: &str, os: Os) -> String {
         }
         keep = if s.starts_with("//") { 2 } else { usize::from(s.as_bytes().get(1) == Some(&b':')) };
     }
-    let prefix = if keep == 2 { "//" } else if s.starts_with('/') { "/" } else { "" };
+    let prefix = if keep == 2 {
+        "//"
+    } else if s.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
     let mut parts: Vec<&str> = Vec::new();
     for seg in s.split('/') {
         match seg {
@@ -117,25 +125,67 @@ impl Rules {
                 t(
                     &mut r.forbidden_trees,
                     &[
-                        "/System", "/bin", "/sbin", "/etc", "/boot", "/dev", "/proc", "/sys", "/lib", "/lib32", "/lib64",
-                        "/libx32", "/private/etc", "/private/var/db", "/private/var/vm", "/private/var/root",
-                        "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/libexec", "/usr/share", "/usr/include",
-                        "/Library/Apple", "/var/lib", "/var/db", "/var/vm", "/run", "/srv", "/root", "/efi",
-                        "/Library/Keychains", "/Library/Preferences/SystemConfiguration",
+                        "/System",
+                        "/bin",
+                        "/sbin",
+                        "/etc",
+                        "/boot",
+                        "/dev",
+                        "/proc",
+                        "/sys",
+                        "/lib",
+                        "/lib32",
+                        "/lib64",
+                        "/libx32",
+                        "/private/etc",
+                        "/private/var/db",
+                        "/private/var/vm",
+                        "/private/var/root",
+                        "/usr/bin",
+                        "/usr/sbin",
+                        "/usr/lib",
+                        "/usr/libexec",
+                        "/usr/share",
+                        "/usr/include",
+                        "/Library/Apple",
+                        "/var/lib",
+                        "/var/db",
+                        "/var/vm",
+                        "/run",
+                        "/srv",
+                        "/root",
+                        "/efi",
+                        "/Library/Keychains",
+                        "/Library/Preferences/SystemConfiguration",
                     ],
                 );
                 t(
                     &mut r.forbidden_exact,
                     &[
-                        "/", "/usr", "/usr/local", "/var", "/private", "/private/var", "/private/tmp", "/tmp",
-                        "/Applications", "/Library", "/Users", "/home", "/opt", "/Volumes", "/mnt", "/media",
-                        "/cores", "/snap", "/var/log", "/var/cache", "/nix",
+                        "/",
+                        "/usr",
+                        "/usr/local",
+                        "/var",
+                        "/private",
+                        "/private/var",
+                        "/private/tmp",
+                        "/tmp",
+                        "/Applications",
+                        "/Library",
+                        "/Users",
+                        "/home",
+                        "/opt",
+                        "/Volumes",
+                        "/mnt",
+                        "/media",
+                        "/cores",
+                        "/snap",
+                        "/var/log",
+                        "/var/cache",
+                        "/nix",
                     ],
                 );
-                t(
-                    &mut r.caution_trees,
-                    &["/Applications", "/Library", "/usr/local", "/opt", "/var", "/private", "/snap", "/nix"],
-                );
+                t(&mut r.caution_trees, &["/Applications", "/Library", "/usr/local", "/opt", "/var", "/private", "/snap", "/nix"]);
                 if let Some(h) = &h {
                     r.forbidden_exact.push(h.clone());
                     for sub in ["Library", "Documents", "Desktop", "Pictures", "Music", "Movies", "Downloads", ".config", ".local", "Applications"] {
@@ -153,15 +203,20 @@ impl Rules {
                 t(
                     &mut r.forbidden_trees,
                     &[
-                        "C:/Windows", "C:/Program Files/WindowsApps", "C:/System Volume Information", "C:/Recovery",
-                        "C:/Boot", "C:/pagefile.sys", "C:/hiberfil.sys", "C:/swapfile.sys", "C:/bootmgr",
-                        "C:/$Recycle.Bin", "C:/ProgramData/Microsoft",
+                        "C:/Windows",
+                        "C:/Program Files/WindowsApps",
+                        "C:/System Volume Information",
+                        "C:/Recovery",
+                        "C:/Boot",
+                        "C:/pagefile.sys",
+                        "C:/hiberfil.sys",
+                        "C:/swapfile.sys",
+                        "C:/bootmgr",
+                        "C:/$Recycle.Bin",
+                        "C:/ProgramData/Microsoft",
                     ],
                 );
-                t(
-                    &mut r.forbidden_exact,
-                    &["C:/", "C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData", "C:/Users", "C:/Users/Public"],
-                );
+                t(&mut r.forbidden_exact, &["C:/", "C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData", "C:/Users", "C:/Users/Public"]);
                 t(&mut r.caution_trees, &["C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData"]);
                 if let Some(h) = &h {
                     r.forbidden_exact.push(h.clone());
@@ -204,7 +259,18 @@ impl Rules {
             }
         }
         if let Some(d) = var("SystemDrive").map(|v| norm(&v, os)).filter(|d| d.len() == 3 && d != "c:/") {
-            for f in ["Users", "Users/Public", "Recovery", "Boot", "System Volume Information", "$Recycle.Bin", "pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr"] {
+            for f in [
+                "Users",
+                "Users/Public",
+                "Recovery",
+                "Boot",
+                "System Volume Information",
+                "$Recycle.Bin",
+                "pagefile.sys",
+                "hiberfil.sys",
+                "swapfile.sys",
+                "bootmgr",
+            ] {
                 let p = norm(&format!("{d}{f}"), os);
                 if f.starts_with("Users") {
                     self.forbidden_exact.push(p);
@@ -226,7 +292,10 @@ impl Rules {
             return Verdict::Forbidden("this is the root of a disk".into());
         }
         if self.os != Os::Windows {
-            if (p.to_ascii_lowercase().starts_with("/volumes/") && depth == 2) || (p.starts_with("/mnt/") && depth == 2) || (p.starts_with("/media/") && depth <= 3) {
+            if (p.to_ascii_lowercase().starts_with("/volumes/") && depth == 2)
+                || (p.starts_with("/mnt/") && depth == 2)
+                || (p.starts_with("/media/") && depth <= 3)
+            {
                 return Verdict::Forbidden("this is a mounted volume".into());
             }
         }
