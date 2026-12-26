@@ -966,7 +966,11 @@ impl App {
             (Run::Real { .. }, Some(st)) if !d.stale => {
                 let text = if st.done {
                     let mut t = trf(
-                        "Done in {time} · {files} files, {groups} sets of duplicates",
+                        if groups == 1 {
+                            "Done in {time} · {files} files, 1 duplicate set"
+                        } else {
+                            "Done in {time} · {files} files, {groups} sets of duplicates"
+                        },
                         &[("time", &fmt_elapsed(st.elapsed)), ("files", &fmt_count(st.files)), ("groups", &fmt_count(groups))],
                     );
                     if st.errors > 0 {
@@ -1428,27 +1432,25 @@ impl App {
         let (n, bytes, unsafe_groups) = (v.marked, v.freed, v.unsafe_groups);
         let p = ui.painter();
         let x = r.left() + 20.0;
+        let trash = Rect::from_min_size(Pos2::new(r.right() - 14.0 - 168.0, r.center().y - 17.0), Vec2::new(168.0, 34.0));
+        let clear = Rect::from_min_size(Pos2::new(trash.left() - 10.0 - 78.0, trash.top()), Vec2::new(78.0, 34.0));
+        let auto = Rect::from_min_size(Pos2::new(clear.left() - 8.0 - 132.0, trash.top()), Vec2::new(132.0, 34.0));
+        let show_tools = r.width() > 620.0;
+        let max_w = (if show_tools { auto.left() } else { trash.left() }) - x - 10.0;
         if n == 0 {
-            p.text(Pos2::new(x, r.center().y), Align2::LEFT_CENTER, tr("Check the copies you want to remove"), font(13.0), theme.text_dim);
+            p.text(Pos2::new(x, r.center().y), Align2::LEFT_CENTER, "Select copies to review", font(13.0), theme.text_dim);
         } else {
-            p.text(
-                Pos2::new(x, r.center().y - 9.0),
-                Align2::LEFT_CENTER,
-                trf("{n} copies selected", &[("n", &fmt_count(n as u64))]),
-                bold(13.5),
-                theme.text,
-            );
-            let sub = if unsafe_groups > 0 {
-                (trf("{n} files would lose every copy", &[("n", &unsafe_groups)]), theme.danger)
+            let count = if n == 1 { "1 copy selected".to_owned() } else { trf("{n} copies selected", &[("n", &fmt_count(n as u64))]) };
+            let (label, size) = fit_label(p, &count, max_w, 13.5, 11.5);
+            p.text(Pos2::new(x, r.center().y - 9.0), Align2::LEFT_CENTER, label, size, theme.text);
+            let (sub, color) = if unsafe_groups > 0 {
+                ("Keep at least one copy per set".to_owned(), theme.danger)
             } else {
                 (format!("{} selected", fmt_size(bytes)), theme.text_dim)
             };
-            p.text(Pos2::new(x, r.center().y + 10.0), Align2::LEFT_CENTER, sub.0, font(12.0), sub.1);
+            p.text(Pos2::new(x, r.center().y + 10.0), Align2::LEFT_CENTER, widgets::truncate(p, &sub, &font(12.0), max_w), font(12.0), color);
         }
-        let trash = Rect::from_min_size(Pos2::new(r.right() - 14.0 - 206.0, r.center().y - 17.0), Vec2::new(206.0, 34.0));
-        let clear = Rect::from_min_size(Pos2::new(trash.left() - 10.0 - 84.0, trash.top()), Vec2::new(84.0, 34.0));
-        let auto = Rect::from_min_size(Pos2::new(clear.left() - 8.0 - 136.0, trash.top()), Vec2::new(136.0, 34.0));
-        if r.width() > 620.0 {
+        if show_tools {
             if widgets::button(ui, auto, Id::new("dupes-auto"), tr("Auto-select"), Some(Icon::Bolt), BtnStyle::Ghost, &theme).clicked() {
                 for g in d.groups.iter_mut() {
                     g.manual = false;
