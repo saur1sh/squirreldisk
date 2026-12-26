@@ -262,7 +262,7 @@ pub struct RawEntry {
     /// Logical length of a file's data, in bytes.
     pub len: u64,
     /// Last modification, in seconds since the epoch.
-    pub mtime: i64,
+    pub mtime: i64, pub nanos:i64,
     /// Cloud placeholder whose data is not on disk (reading it downloads it).
     pub dataless: bool,
     /// APFS: id of the data shared with this file's exact clones, when it
@@ -371,7 +371,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
             let start = (name_ref as i64 + name_off as i64) as usize;
             let raw = &e[start..(start + name_len).min(e.len())];
             let raw = raw.split(|b| *b == 0).next().unwrap_or(raw);
-            let name = String::from_utf8_lossy(raw).into_owned();
+            let Ok(name)=std::str::from_utf8(raw).map(str::to_owned) else {continue};
             let mut dev = 0;
             if returned_common & libc::ATTR_CMN_DEVID != 0 {
                 dev = rd_u32(e, p) as u64;
@@ -382,10 +382,10 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
                 objtype = rd_u32(e, p);
                 p += 4;
             }
-            let mut mtime = 0;
+            let mut mtime = 0;let mut nanos=0;
             if returned_common & libc::ATTR_CMN_MODTIME != 0 {
                 mtime = rd_u64(e, p) as i64; // struct timespec: seconds, then nanoseconds
-                p += 16;
+                nanos=rd_u64(e,p+8) as i64; p += 16;
             }
             let mut bsd_flags = 0;
             if returned_common & libc::ATTR_CMN_FLAGS != 0 {
@@ -464,7 +464,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
                 ino,
                 nlink,
                 len: data_len,
-                mtime,
+                mtime,nanos,
                 dataless,
                 clone,
             });

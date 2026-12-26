@@ -2,7 +2,7 @@
 //! identical files (each one opens on its copies), the "always keep" rules
 //! and a preview of the selected file.
 
-use super::app::{App, Modal, Screen, Target};
+use super::app::{App, Screen, Target};
 use super::theme::{from_hsl, lerp_color, lighten, with_alpha, Theme};
 use super::widgets::{self, bold, cr, display, font, BtnStyle, Icon};
 use crate::dupes::engine::{Finder, FoundGroup, Options, Spec, Status};
@@ -88,8 +88,6 @@ pub struct DupesUi {
     pub rule_draft: Option<String>,
     pub draft_focus: bool,
     pub add_menu: Option<Pos2>,
-    /// The menu of the remove button is open.
-    pub trash_menu: bool,
     /// When each group showed up in the list (for its entrance).
     appeared: HashMap<u32, f64>,
     thumbs: Thumbs,
@@ -102,11 +100,9 @@ pub struct DupesUi {
     ids: HashMap<u64, u32>,
     next_id: u32,
     last_poll: Instant,
-    pub removing: Option<Arc<remove::Progress>>,
+    pub removing: Option<Arc<crate::delete::DeleteProgress>>,
     /// Paths already removed: never shown again.
     gone: HashSet<String>,
-    /// Servers already asked for a password.
-    auth_asked: HashSet<String>,
     /// Bumped whenever groups or their selection change.
     generation: u64,
     view: View,
@@ -145,11 +141,10 @@ impl DupesUi {
             content_h: 0.0,
             run: Run::Idle,
             stale: false,
-            exact: false,
+            exact: true,
             rule_draft: None,
             draft_focus: false,
             add_menu: None,
-            trash_menu: false,
             appeared: HashMap::new(),
             thumbs: Thumbs::default(),
             meta: Default::default(),
@@ -160,7 +155,6 @@ impl DupesUi {
             last_poll: Instant::now(),
             removing: None,
             gone: HashSet::new(),
-            auth_asked: HashSet::new(),
             generation: 0,
             view: View::default(),
         }
@@ -199,7 +193,7 @@ impl DupesUi {
 
     /// Starts (or starts again) comparing the places.
     pub fn start(&mut self) {
-        self.appeared.clear();
+        self.appeared.clear();self.thumbs=Thumbs::default();self.meta=Default::default();self.meta_asked.clear();
         self.selected = None;
         self.scroll = 0.0;
         self.stale = false;
@@ -228,7 +222,7 @@ impl DupesUi {
     }
 
     /// Picks up what the finder found since the last frame.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         let mut found = None;
         if let Run::Real { finder, seen, status } = &mut self.run {
             *status = finder.status();
@@ -247,7 +241,7 @@ impl DupesUi {
             self.gone.extend(removed);
             let gone = &self.gone;
             for g in self.groups.iter_mut() {
-                g.copies.retain(|c| !gone.contains(&c.path));
+                g.copies.retain(|c| !gone.contains(&c.path)); g.manual=true;for c in &mut g.copies{c.marked=false;}
             }
             self.groups.retain(|g| g.copies.len() > 1);
             self.reapply();
@@ -282,13 +276,13 @@ impl DupesUi {
                 *next
             });
             let old = prev.get(&id);
-            let manual = old.is_some_and(|g| g.manual);
+let manual=old.is_none_or(|g|g.manual);
             let copies: Vec<Copy> = files
                 .into_iter()
                 .map(|f| {
                     let mut c = Copy::new(f.path, f.place, ymd(f.mtime));
                     c.shares = f.shares_data;
-                    c.mtime = f.mtime;
+c.mtime=(f.mtime,f.nanos);c.identity=f.identity;
                     c.marked = manual && old.and_then(|g| g.copies.iter().find(|o| o.path == c.path)).is_some_and(|o| o.marked);
                     c
                 })
@@ -408,17 +402,6 @@ impl DupesUi {
         self.groups.iter().position(|g| g.id == id)
     }
 
-    /// Debug: skips the made-up scan and opens the biggest set.
-    pub fn debug_pick(&mut self) {
-        if let Run::Mock(s) = &mut self.run {
-            s.started -= s.length + Duration::from_secs(1);
-        }
-        if let Some(gi) = self.order().first().copied() {
-            let g = &self.groups[gi];
-            self.expanded.insert(g.id);
-            self.selected = Some((g.id, g.keeper));
-        }
-    }
 
     /// Checkbox of a group: clears its selection, or brings back the
     /// automatic one.
@@ -469,7 +452,6 @@ impl DupesUi {
 
     pub fn add_place(&mut self, place: Place) {
         if self.places.iter().any(|p| p.spec.is_some() && p.spec == place.spec) {
-            // the same place again (e.g. after typing a server's password): compare again
             if !self.is_scanning() {
                 self.start();
             }
@@ -502,7 +484,7 @@ impl DupesUi {
         self.thumbs.get(ctx, g.id, &local.path)
     }
 
-    /// Asks Spotlight about the selected photo or video.
+    /// Read local image dimensions.
     fn ask_meta(&mut self, gi: usize) {
         let g = &self.groups[gi];
         if self.is_mock() || !self.meta_asked.insert(g.id) {
@@ -536,13 +518,13 @@ impl DupesUi {
 
     /// What the selected copies amount to, place by place.
     fn removal(&self) -> Vec<remove::Batch> {
-        let at = |c: &Copy| self.places.get(c.place).and_then(|p| p.spec.as_ref()).map(remove::Location::of);
+let at=|c:&Copy| self.places.get(c.place).and_then(|p|p.spec.as_ref());
         let mut out = Vec::new();
         for g in self.found() {
             if g.marked() == 0 || g.none_kept() {
                 continue;
             }
-            let target = |c: &Copy| at(c).map(|a| remove::Target { at: a, path: c.path.clone(), frees: !c.shares, mtime: (c.mtime != 0).then_some(c.mtime) });
+let target=|c:&Copy| at(c).map(|_|remove::Target{identity:c.identity,path:c.path.clone(),frees:!c.shares,mtime:c.mtime});
             let remove: Vec<_> = g.copies.iter().filter(|c| c.marked && !c.kept()).filter_map(target).collect();
             let keep: Vec<_> = g.copies.iter().filter(|c| !c.marked).filter_map(target).collect();
             if !remove.is_empty() {
@@ -563,38 +545,23 @@ pub fn place_for(t: &Target) -> Place {
             path: p.to_string_lossy().into_owned(),
             spec: Some(Spec::Local(p.clone())),
         },
-        Target::Ssh { host, path } => Place { kind: PlaceKind::Server, label: t.title(), path: format!("{host}:{path}"), spec: Some(Spec::Ssh { host: host.clone(), path: path.clone() }) },
-        Target::Rclone(r) => Place { kind: PlaceKind::Cloud, label: r.clone(), path: r.clone(), spec: Some(Spec::Rclone(r.clone())) },
     }
 }
 
-/// macOS: dimensions, duration, camera and date from Spotlight.
-fn read_meta(path: &str) -> Option<Meta> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let names = ["kMDItemPixelWidth", "kMDItemPixelHeight", "kMDItemDurationSeconds", "kMDItemAcquisitionModel", "kMDItemContentCreationDate"];
-    let mut c = std::process::Command::new("mdls");
-    c.arg("-raw");
-    for n in names {
-        c.args(["-name", n]);
-    }
-    let out = c.arg(path).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let v: Vec<&str> = text.split('\0').map(|s| s.trim()).collect();
-    let get = |k: usize| v.get(k).copied().filter(|s| !s.is_empty() && *s != "(null)");
-    let num = |k: usize| get(k).and_then(|s| s.parse::<f64>().ok());
-    let date = get(4).and_then(|s| Some((s.get(0..4)?.parse().ok()?, s.get(5..7)?.parse().ok()?, s.get(8..10)?.parse().ok()?)));
-    Some(Meta {
-        dims: num(0).zip(num(1)).map(|(w, h)| (w as u32, h as u32)),
-        duration: num(2).map(|s| s.round() as u32),
-        device: get(3).map(|s| s.trim_matches('"').to_string()),
-        taken: date,
-    })
+fn reader(path:&str)->Option<image::ImageReader<std::io::BufReader<std::fs::File>>> {
+    let file=crate::storage::open(path.as_ref()).ok()?;
+    if file.metadata().ok()?.len()>64*1024*1024{return None}
+    let mut r=image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok()?;
+    let mut limits=image::Limits::default();
+    limits.max_alloc=Some(128*1024*1024);
+    limits.max_image_width=Some(16384);
+    limits.max_image_height=Some(16384);
+    r.limits(limits);
+    Some(r)
 }
-
-/// Previews of files on this computer, made by Quick Look in the
-/// background (it reads HEIC, RAW and videos alike).
+fn read_meta(path:&str)->Option<Meta>{
+    Some(Meta{dims:Some(reader(path)?.into_dimensions().ok()?),..Meta::default()})
+}
 #[derive(Default)]
 struct Thumbs {
     /// Keyed by group id (or seed for made-up ones); None: no preview.
@@ -610,6 +577,14 @@ struct ThumbQueue {
     cv: Condvar,
     done: Mutex<Vec<(u32, Option<egui::ColorImage>)>>,
     ctx: Mutex<Option<egui::Context>>,
+    stop:std::sync::atomic::AtomicBool,
+}
+impl Drop for Thumbs {
+    fn drop(&mut self){
+        let _lock=self.shared.todo.lock().unwrap();
+        self.shared.stop.store(true,Ordering::Relaxed);
+        self.shared.cv.notify_all();
+    }
 }
 
 impl Thumbs {
@@ -658,14 +633,14 @@ fn thumb_worker(q: Arc<ThumbQueue>) {
         let (id, path) = {
             let mut todo = q.todo.lock().unwrap();
             loop {
-                // newest first: what is on screen now
+if q.stop.load(Ordering::Relaxed){return}
                 if let Some(j) = todo.pop() {
                     break j;
                 }
                 todo = q.cv.wait(todo).unwrap();
             }
         };
-        let img = quicklook(&path, id);
+let img=thumbnail(&path);
         q.done.lock().unwrap().push((id, img));
         if let Some(ctx) = q.ctx.lock().unwrap().as_ref() {
             ctx.request_repaint();
@@ -673,23 +648,9 @@ fn thumb_worker(q: Arc<ThumbQueue>) {
     }
 }
 
-fn quicklook(path: &str, id: u32) -> Option<egui::ColorImage> {
-    let dir = std::env::temp_dir().join(format!("squirreldisk-thumbs-{}", std::process::id())).join(id.to_string());
-    std::fs::create_dir_all(&dir).ok()?;
-    let status = std::process::Command::new("qlmanage")
-        .args(["-t", "-s", "480", "-o"])
-        .arg(&dir)
-        .arg(path)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()?;
-    let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-    let png = dir.join(format!("{name}.png"));
-    let img = status.success().then(|| tiny_skia::Pixmap::load_png(&png).ok()).flatten();
-    let _ = std::fs::remove_dir_all(&dir);
-    let pm = img?;
-    Some(egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data()))
+fn thumbnail(path:&str)->Option<egui::ColorImage>{
+    let img=reader(path)?.decode().ok()?.thumbnail(480,480).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))
 }
 
 impl App {
@@ -706,7 +667,6 @@ impl App {
     pub fn dupes_escape(&mut self) {
         match self.dupes.as_mut() {
             Some(d) if d.add_menu.is_some() => d.add_menu = None,
-            Some(d) if d.trash_menu => d.trash_menu = false,
             Some(d) if d.rule_draft.is_some() => d.rule_draft = None,
             _ => self.screen = Screen::Home,
         }
@@ -722,21 +682,6 @@ impl App {
         d.poll();
         if was_scanning && !d.is_scanning() && !d.stale {
             self.sfx(Sfx::Success);
-        }
-        // a server that wants a password: ask once
-        if self.modal.is_none() {
-            let ask = d.status().and_then(|st| {
-                st.places.iter().enumerate().find_map(|(k, ps)| match (d.places.get(k).and_then(|p| p.spec.as_ref()), &ps.error) {
-                    (Some(Spec::Ssh { host, path }), Some(e)) if crate::scan::remote::is_auth_error(e) && !d.auth_asked.contains(host) => Some((host.clone(), path.clone())),
-                    _ => None,
-                })
-            });
-            if let Some((host, path)) = ask {
-                d.auth_asked.insert(host.clone());
-                let retry = self.ssh_tried.contains(&host);
-                self.ssh_tried.insert(host.clone());
-                self.open_modal(Modal::SshAuth { host, path, secret: String::new(), retry });
-            }
         }
         let bar_h = self.chrome.0 * 2.0;
         let bar = Rect::from_min_size(screen.min, Vec2::new(screen.width(), bar_h));
@@ -817,14 +762,12 @@ impl App {
         p.text(left.left_top(), Align2::LEFT_TOP, tr("COMPARING"), bold(11.0), theme.text_faint);
         // how thorough: samples (fast) or every byte
         {
-            let label = tr("Exact comparison");
+            let label="Full file hashing";
             let lw = p.layout_no_wrap(label.to_string(), font(11.5), Color32::WHITE).size().x;
             let track = Rect::from_min_size(Pos2::new(left.right() - 26.0, left.top() - 1.0), Vec2::new(26.0, 15.0));
             let hit = Rect::from_min_max(Pos2::new(track.left() - lw - 8.0, track.top() - 3.0), track.right_bottom() + Vec2::new(0.0, 3.0));
             let id = Id::new("dupes-exact");
-            let resp = ui.interact(hit, id, Sense::click()).on_hover_text(tr(
-                "Off: compares the start, the end and dozens of spots spread over each big file, which tells photos and videos apart in practice. On: reads every byte, certain but much slower on big videos and slow cards.",
-            ));
+let resp=ui.interact(hit,id,Sense::click()).on_hover_text("Full hashing is on by default. Sampling can miss differences. Trash always requires a byte-for-byte match.");
             if resp.clicked() {
                 d.exact = !d.exact;
                 if !matches!(d.run, Run::Idle | Run::Mock(_)) {
@@ -912,7 +855,7 @@ impl App {
             d.add_menu = if d.add_menu.is_some() { None } else { Some(add.left_bottom() + Vec2::new(0.0, 6.0)) };
         }
         if d.places.is_empty() {
-            ui.painter().text(Pos2::new(add.right() + 12.0, add.center().y), Align2::LEFT_CENTER, tr("Folders, disks, servers or cloud storage"), font(12.0), theme.text_faint);
+            ui.painter().text(Pos2::new(add.right() + 12.0, add.center().y), Align2::LEFT_CENTER, "Local folders and disks", font(12.0), theme.text_faint);
         }
         if let Some(k) = remove {
             d.remove_place(k);
@@ -1004,16 +947,12 @@ impl App {
         enum Pick {
             Folder,
             Volume(crate::disks::Volume),
-            Server,
-            Cloud,
         }
         let mut items: Vec<(Icon, String, String, Pick)> = vec![(Icon::Folder, tr("Folders…").into(), tr("Pick one or more").into(), Pick::Folder)];
         for v in &self.volumes {
             let sub = format!("{} · {}", fmt_size(v.total), v.mount);
             items.push((if v.removable { Icon::External } else { Icon::Disk }, v.name.clone(), sub, Pick::Volume(v.clone())));
         }
-        items.push((Icon::Server, tr("Remote server").into(), tr("Over SSH").into(), Pick::Server));
-        items.push((Icon::Cloud, tr("Cloud storage").into(), tr("Drive, S3, Dropbox… with rclone").into(), Pick::Cloud));
         let w = 280.0;
         let h = items.len() as f32 * 46.0 + 12.0;
         let mut chosen = None;
@@ -1057,11 +996,6 @@ impl App {
                 Pick::Volume(v) => d.add_place(place_for(&Target::Volume(v.clone()))),
                 // the usual dialogs: what they open comes back through
                 // `start_session`, which adds it here (see `App::start_session`)
-                Pick::Server => {
-                    let host = self.settings.ssh_history.first().cloned().unwrap_or_default();
-                    self.open_modal(Modal::Ssh { host, path: "/".into() });
-                }
-                Pick::Cloud => self.open_modal(Modal::Rclone { path: String::new(), confirm_remove: None }),
             }
             self.sfx(Sfx::Blip);
         } else if clicked_out {
@@ -1340,7 +1274,7 @@ impl App {
             let sub = if unsafe_groups > 0 {
                 (trf("{n} files would lose every copy", &[("n", &unsafe_groups)]), theme.danger)
             } else {
-                (trf("{size} will be freed", &[("size", &fmt_size(bytes))]), theme.text_dim)
+                (format!("{} selected",fmt_size(bytes)), theme.text_dim)
             };
             p.text(Pos2::new(x, r.center().y + 10.0), Align2::LEFT_CENTER, sub.0, font(12.0), sub.1);
         }
@@ -1365,64 +1299,8 @@ impl App {
             }
         }
         let ready = n > 0 && unsafe_groups == 0 && !d.is_scanning() && d.removing.is_none();
-        // split button: the Trash, and a menu with "Delete permanently"
-        let main = Rect::from_min_max(trash.min, Pos2::new(trash.right() - 31.0, trash.bottom()));
-        let more = Rect::from_min_max(Pos2::new(trash.right() - 30.0, trash.top()), trash.max);
-        let left_r = egui::CornerRadius { nw: 7, sw: 7, ne: 0, se: 0 };
-        let right_r = egui::CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 };
-        let resp = widgets::button_shaped(ui, main, Id::new("dupes-trash"), tr("Move to Trash"), Some(Icon::Trash), BtnStyle::Danger, &theme, ready, left_r);
-        let resp = if n > 0 && d.is_scanning() { resp.on_hover_text(tr("Available once the comparison is over")) } else { resp };
-        let more_resp = widgets::button_shaped(ui, more, Id::new("dupes-trash-more"), "", Some(Icon::Expand), BtnStyle::Danger, &theme, ready, right_r).on_hover_text(tr("More ways to remove"));
-        let mut open = None;
-        if resp.clicked() {
-            open = Some(false);
-        }
-        if more_resp.clicked() {
-            d.trash_menu = !d.trash_menu;
-        }
-        if d.trash_menu {
-            // opens upwards: the bar is at the bottom of the window
-            let items = [(Icon::Trash, tr("Move to Trash…"), false), (Icon::Warning, tr("Delete permanently…"), true)];
-            let mw = 230.0;
-            let mh = items.len() as f32 * 34.0 + 12.0;
-            let origin = Pos2::new(trash.right() - mw, trash.top() - 8.0 - mh);
-            let mut menu_rect = Rect::NOTHING;
-            egui::Area::new(Id::new("dupes-trash-menu")).order(egui::Order::Foreground).fixed_pos(origin).show(ui.ctx(), |ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(mw, mh), Sense::click());
-                menu_rect = rect;
-                let p = ui.painter();
-                widgets::shadow(p, rect, 12.0, 1.0, &theme);
-                p.rect_filled(rect, cr(12.0), theme.surface_hi);
-                p.rect_stroke(rect, cr(12.0), Stroke::new(1.0, theme.stroke), egui::StrokeKind::Inside);
-                for (k, (icon, label, permanent)) in items.iter().enumerate() {
-                    let rr = Rect::from_min_size(rect.left_top() + Vec2::new(6.0, 6.0 + k as f32 * 34.0), Vec2::new(mw - 12.0, 32.0));
-                    let id = Id::new(("dupes-trash-item", k));
-                    let r = ui.interact(rr, id, Sense::click());
-                    let hh = ui.ctx().animate_bool_with_time(id, r.hovered(), 0.08);
-                    let col = if *permanent { theme.danger } else { theme.accent };
-                    let p = ui.painter();
-                    p.rect_filled(rr, cr(8.0), with_alpha(col, 0.85 * hh));
-                    widgets::draw_icon(p, *icon, Rect::from_center_size(Pos2::new(rr.left() + 18.0, rr.center().y), Vec2::splat(14.0)), lerp_color(col, Color32::WHITE, hh));
-                    p.text(Pos2::new(rr.left() + 36.0, rr.center().y), Align2::LEFT_CENTER, *label, bold(13.0), lerp_color(theme.text, Color32::WHITE, hh));
-                    if r.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if r.clicked() {
-                        open = Some(*permanent);
-                    }
-                }
-            });
-            let clicked_out = ui.input(|i| i.pointer.any_pressed()) && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| !menu_rect.contains(p) && !more.contains(p));
-            if clicked_out || open.is_some() {
-                d.trash_menu = false;
-            }
-        }
-        if let Some(permanent) = open {
-            if d.is_mock() {
-                self.toasts.push(trf("Preview only: {n} copies ({size}) would go to the Trash", &[("n", &fmt_count(n as u64)), ("size", &fmt_size(bytes))]), theme.accent);
-            } else {
-                self.open_modal(Modal::DupesConfirm { ack: false, permanent });
-            }
+if widgets::button_ex(ui,trash,Id::new("dupes-trash"),"Review copies…",Some(Icon::Trash),BtnStyle::Danger,&theme,ready && !d.stale && !d.is_mock()).clicked(){
+            self.review(None,crate::delete::Selection::Duplicates(d.removal()));
         }
     }
 }
@@ -1661,7 +1539,7 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
         widgets::glow(&p, c, 70.0, with_alpha(theme.accent, 0.12));
         widgets::draw_icon(&p, Icon::Copies, Rect::from_center_size(c, Vec2::splat(44.0)), with_alpha(theme.accent, 0.8));
         p.text(c + Vec2::new(0.0, 52.0), Align2::CENTER_CENTER, tr("Pick a file to see it here"), bold(14.0), theme.text);
-        let g = p.layout(tr("Photos, RAW files and videos show a preview. Every copy is listed with where it lives.").to_string(), font(12.0), theme.text_dim, inner.width() - 40.0);
+        let g = p.layout("Preview local PNG, JPEG and GIF images. Select a group to see the paths of all copies.".to_string(), font(12.0), theme.text_dim, inner.width() - 40.0);
         let gw = g.size().x;
         p.galley(Pos2::new(c.x - gw / 2.0, c.y + 66.0), g, theme.text_dim);
         return;
@@ -1716,9 +1594,8 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
     // open it, or show it in the Finder
     if sel_local {
         let open_r = Rect::from_center_size(Pos2::new(pr.right() - 22.0, pr.top() + 22.0), Vec2::splat(30.0));
-        let reveal_r = open_r.translate(Vec2::new(-36.0, 0.0));
-        for (r, icon, tip, reveal) in [(open_r, Icon::LinkOut, tr("Open"), false), (reveal_r, Icon::Folder, if cfg!(target_os = "macos") { tr("Reveal in Finder") } else { tr("Show in file manager") }, true)] {
-            let id = Id::new(("dupes-open", reveal));
+{let (r,icon,tip)=(open_r,Icon::Folder,tr("Reveal in Finder"));
+let id=Id::new("dupes-reveal");
             let resp = ui.interact(r, id, Sense::click()).on_hover_text(tip);
             let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.1);
             p.circle_filled(r.center(), 15.0, with_alpha(Color32::BLACK, 0.4 + 0.25 * h));
@@ -1727,7 +1604,7 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if resp.clicked() {
-                super::app::os_open(&sel_path, reveal);
+super::app::reveal(&sel_path);
             }
         }
     }
@@ -1842,7 +1719,7 @@ fn dupes_preview(ui: &mut Ui, panel: Rect, d: &mut DupesUi, theme: &Theme) {
         if pill_resp.clicked() {
             toggle = Some(k);
         } else if resp.double_clicked() && is_local(d, c.place) && !d.is_mock() {
-            super::app::os_open(&c.path, true);
+            super::app::reveal(&c.path);
         } else if resp.clicked() {
             pick = Some(k);
         }
@@ -1967,8 +1844,6 @@ fn place_icon(kind: PlaceKind) -> Icon {
     match kind {
         PlaceKind::Folder => Icon::Folder,
         PlaceKind::Disk => Icon::External,
-        PlaceKind::Server => Icon::Server,
-        PlaceKind::Cloud => Icon::Cloud,
     }
 }
 
@@ -2085,142 +1960,6 @@ fn fake_photo(seed: u32, w: usize, h: usize) -> egui::ColorImage {
     egui::ColorImage::new([w, h], px)
 }
 
-// ---------------------------------------------------------------------------
-// removing
-
-impl App {
-    /// "Remove N copies?": what goes where, and how.
-    pub(super) fn dupes_confirm_modal(&mut self, ctx: &egui::Context, mut ack: bool, mut permanent: bool) -> Option<Modal> {
-        let theme = self.theme.clone();
-        let d = self.dupes.as_ref()?;
-        let batches = d.removal();
-        // per place: copies and bytes
-        let mut per: Vec<(String, PlaceKind, usize, u64)> = Vec::new();
-        for (k, pl) in d.places.iter().enumerate() {
-            let (n, b) = d.found().flat_map(|g| g.copies.iter().filter(|c| c.place == k && c.marked && !c.kept()).map(move |c| if c.shares { 0 } else { g.size })).fold((0, 0), |(n, b), s| (n + 1, b + s));
-            if n > 0 {
-                per.push((pl.label.clone(), pl.kind, n, b));
-            }
-        }
-        let count: usize = batches.iter().map(|b| b.remove.len()).sum();
-        let bytes: u64 = batches.iter().map(|b| b.remove.iter().filter(|t| t.frees).count() as u64 * b.size).sum();
-        let remote = batches.iter().flat_map(|b| &b.remove).any(|t| t.at != remove::Location::Local);
-        let (mut close, mut go) = (false, false);
-        let needs_ack = remote || permanent;
-        let h = 290.0 + per.len().min(6) as f32 * 30.0 + if needs_ack { 40.0 } else { 0.0 } + if remote && !permanent { 24.0 } else { 0.0 };
-        let bd = super::modals::modal_frame(ctx, self.modal_opened, Vec2::new(600.0, h), &theme, |ui, card| {
-            let sub = trf("{size} will be freed", &[("size", &fmt_size(bytes))]);
-            super::modals::title(ui, card, &trf("Remove {n} copies?", &[("n", &fmt_count(count as u64))]), Some(&sub), &theme);
-            close |= super::modals::close_button(ui, card, &theme);
-            let x0 = card.left() + 28.0;
-            let w = card.width() - 56.0;
-            let mut y = card.top() + 96.0;
-            let p = ui.painter();
-            for (label, kind, n, b) in per.iter().take(6) {
-                widgets::draw_icon(p, place_icon(*kind), Rect::from_center_size(Pos2::new(x0 + 8.0, y + 10.0), Vec2::splat(14.0)), theme.text_dim);
-                p.text(Pos2::new(x0 + 26.0, y + 10.0), Align2::LEFT_CENTER, label, bold(13.0), theme.text);
-                p.text(Pos2::new(x0 + w, y + 10.0), Align2::RIGHT_CENTER, format!("{} · {}", trf("{n} copies", &[("n", n)]), fmt_size(*b)), font(12.5), theme.text_dim);
-                y += 30.0;
-            }
-            y += 8.0;
-            // how: to the Trash, or for good
-            let cw = (w - 10.0) / 2.0;
-            let a = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(cw, 54.0));
-            let b2 = Rect::from_min_size(Pos2::new(x0 + cw + 10.0, y), Vec2::new(cw, 54.0));
-            if widgets::choice_card(ui, a, Id::new("dupes-mode-trash"), !permanent, tr("Move to Trash"), tr("Can be recovered"), Icon::Trash, &theme, true).clicked() {
-                permanent = false;
-            }
-            if widgets::choice_card(ui, b2, Id::new("dupes-mode-perm"), permanent, tr("Delete permanently"), tr("Cannot be recovered"), Icon::Warning, &theme, true).clicked() {
-                permanent = true;
-            }
-            y += 66.0;
-            let note = if permanent {
-                tr("The copies are deleted right away, without going to the Trash. One copy of every file always stays, and it is checked before anything is removed.")
-            } else {
-                tr("Files on this computer go to the Trash. One copy of every file always stays, and it is checked before anything is removed.")
-            };
-            y += super::modals::wrapped(ui, Pos2::new(x0, y), w, note, font(12.0), theme.text_dim) + 10.0;
-            if remote && !permanent {
-                let warn = tr("Servers and cloud storage have no Trash: copies there are deleted for good.");
-                y += super::modals::wrapped(ui, Pos2::new(x0, y), w, warn, bold(12.0), theme.danger) + 8.0;
-            }
-            if needs_ack {
-                widgets::checkbox(ui, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 24.0)), Id::new("dupes-ack"), &mut ack, tr("I understand that these copies cannot be recovered"), &theme);
-            }
-            let (label, icon) = if permanent { (tr("Delete permanently"), Icon::Warning) } else { (tr("Move to Trash"), Icon::Trash) };
-            let b = Rect::from_min_size(Pos2::new(card.right() - 28.0 - 190.0, card.bottom() - 60.0), Vec2::new(190.0, 36.0));
-            go |= widgets::button_ex(ui, b, Id::new("dupes-go"), label, Some(icon), BtnStyle::Danger, &theme, count > 0 && (ack || !needs_ack)).clicked();
-            let c = Rect::from_min_size(Pos2::new(b.left() - 110.0, b.top()), Vec2::new(100.0, 36.0));
-            close |= widgets::button(ui, c, Id::new("dupes-cancel"), tr("Cancel"), None, BtnStyle::Ghost, &theme).clicked();
-        });
-        if go {
-            if let Some(d) = self.dupes.as_mut() {
-                d.removing = Some(remove::start(batches, permanent));
-            }
-            self.sfx(Sfx::Crunch);
-            return Some(Modal::DupesRemoving { finished_at: None });
-        }
-        if close || bd { None } else { Some(Modal::DupesConfirm { ack, permanent }) }
-    }
-
-    pub(super) fn dupes_removing_modal(&mut self, ctx: &egui::Context, mut finished_at: Option<Instant>) -> Option<Modal> {
-        let theme = self.theme.clone();
-        let job = self.dupes.as_ref().and_then(|d| d.removing.clone())?;
-        let (total, done, freed) = (job.total.load(Ordering::Relaxed), job.done.load(Ordering::Relaxed), job.freed.load(Ordering::Relaxed));
-        let finished = job.finished.load(Ordering::Relaxed);
-        if finished && finished_at.is_none() {
-            finished_at = Some(Instant::now());
-            self.sfx(Sfx::Success);
-        }
-        let errors = job.errors.lock().unwrap().clone();
-        let mut close = false;
-        let h = if finished && !errors.is_empty() { 300.0 } else { 220.0 };
-        modal_frame_static(ctx, self.modal_opened, Vec2::new(500.0, h), &theme, |ui, card| {
-            let title = if finished { tr("Done") } else { tr("Removing copies…") };
-            let sub = trf("{size} freed", &[("size", &fmt_size(freed))]);
-            super::modals::title(ui, card, title, Some(&sub), &theme);
-            let x0 = card.left() + 28.0;
-            let w = card.width() - 56.0;
-            let bar = Rect::from_min_size(Pos2::new(x0, card.top() + 104.0), Vec2::new(w, 8.0));
-            widgets::progress_bar(ui.painter(), bar, Some(done as f32 / total.max(1) as f32), &theme, self.time, if finished { Some(theme.ok) } else { None });
-            ui.painter().text(Pos2::new(x0, bar.bottom() + 16.0), Align2::LEFT_CENTER, trf("{done} of {total}", &[("done", &fmt_count(done)), ("total", &fmt_count(total))]), font(12.0), theme.text_dim);
-            if finished && !errors.is_empty() {
-                let mut text = trf("{n} could not be removed:", &[("n", &errors.len())]);
-                for e in errors.iter().take(3) {
-                    text += &format!("\n{e}");
-                }
-                super::modals::wrapped(ui, Pos2::new(x0, bar.bottom() + 36.0), w, &text, font(11.5), theme.warn);
-            }
-            if finished {
-                let b = Rect::from_min_size(Pos2::new(card.right() - 28.0 - 110.0, card.bottom() - 60.0), Vec2::new(110.0, 36.0));
-                close |= widgets::button(ui, b, Id::new("dupes-done"), tr("Close"), None, BtnStyle::Primary, &theme).clicked();
-            } else {
-                let b = Rect::from_min_size(Pos2::new(card.right() - 28.0 - 110.0, card.bottom() - 60.0), Vec2::new(110.0, 36.0));
-                if widgets::button(ui, b, Id::new("dupes-stop-rm"), tr("Stop"), None, BtnStyle::Ghost, &theme).clicked() {
-                    job.cancel.store(true, Ordering::Relaxed);
-                }
-            }
-        });
-        ctx.request_repaint_after(Duration::from_millis(100));
-        if close {
-            if let Some(d) = self.dupes.as_mut() {
-                d.poll();
-                d.removing = None;
-            }
-            if freed > 0 {
-                self.toasts.push(trf("{size} freed", &[("size", &fmt_size(freed))]), theme.ok);
-            }
-            return None;
-        }
-        Some(Modal::DupesRemoving { finished_at })
-    }
-}
-
-/// A modal that only closes from its own buttons.
-fn modal_frame_static(ctx: &egui::Context, opened: Instant, size: Vec2, theme: &Theme, add: impl FnOnce(&mut Ui, Rect)) {
-    let _ = super::modals::modal_frame(ctx, opened, size, theme, add);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2230,12 +1969,15 @@ mod tests {
         let mut d = DupesUi::new();
         d.add_place(place_for(&Target::Folder("/p/Pictures".into())));
         d.add_place(place_for(&Target::Folder("/p/Backup".into())));
-        let f = |place, path: &str, mtime| FoundFile { place, path: path.into(), mtime, shares_data: false };
+        let f = |place, path: &str, mtime| FoundFile { place, path: path.into(), mtime,nanos:0,identity:(1,1), shares_data: false };
         d.merge(vec![(0, vec![
             FoundGroup { key: 1, size: 10, digest: "ab".into(), files: vec![f(0, "/p/Pictures/Photos Library.photoslibrary/originals/IMG_1.HEIC", 50), f(0, "/p/Pictures/Imports/IMG_1.HEIC", 10), f(1, "/p/Backup/IMG_1.HEIC", 20)] },
             FoundGroup { key: 2, size: 7, digest: "cd".into(), files: vec![f(0, "/p/Pictures/a.mov", 10), f(1, "/p/Backup/x/a.mov", 20)] },
         ])]);
-        let batches = d.removal();
+assert!(d.removal().is_empty());
+        for group in &mut d.groups{group.manual=false;}
+        d.reapply();
+        let batches=d.removal();
         assert_eq!(batches.len(), 2);
         let lib = batches.iter().find(|b| b.size == 10).unwrap();
         // the library copy is kept, even though it is the newest

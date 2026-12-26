@@ -291,34 +291,6 @@ pub fn text_input(ui: &mut Ui, rect: Rect, id: Id, value: &mut String, hint: &st
     ui.put(inner, edit)
 }
 
-/// A selectable card (radio-like).
-pub fn choice_card(ui: &mut Ui, rect: Rect, id: Id, selected: bool, title: &str, subtitle: &str, icon: Icon, theme: &Theme, enabled: bool) -> Response {
-    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered() && enabled, 0.12);
-    let s = ui.ctx().animate_bool_with_time(id.with("s"), selected, 0.15);
-    if resp.hovered() && enabled {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let painter = ui.painter();
-    let fill = lerp_color(lerp_color(theme.surface, theme.surface_hi, h), with_alpha(theme.accent, 0.22), s);
-    painter.rect_filled(rect, cr(8.0), fill);
-    painter.rect_stroke(rect, cr(8.0), Stroke::new(1.0, lerp_color(theme.stroke, theme.accent, s)), StrokeKind::Inside);
-    let alpha = if enabled { 1.0 } else { 0.45 };
-    let ic = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), Vec2::splat(20.0));
-    draw_icon(painter, icon, ic, with_alpha(lerp_color(theme.text_dim, theme.accent, s), alpha));
-    // keep clear of the radio dot on the right (long translations)
-    let room = rect.width() - 48.0 - 36.0;
-    let title = truncate(painter, title, &bold(13.5), room);
-    let subtitle = truncate(painter, subtitle, &font(11.5), room);
-    painter.text(Pos2::new(rect.left() + 48.0, rect.center().y - 8.0), Align2::LEFT_CENTER, title, bold(13.5), with_alpha(theme.text, alpha));
-    painter.text(Pos2::new(rect.left() + 48.0, rect.center().y + 9.0), Align2::LEFT_CENTER, subtitle, font(11.5), with_alpha(theme.text_dim, alpha));
-    // radio dot
-    let dot = Pos2::new(rect.right() - 20.0, rect.center().y);
-    painter.circle_stroke(dot, 7.0, Stroke::new(1.5, lerp_color(theme.text_faint, theme.accent, s)));
-    painter.circle_filled(dot, 4.0 * s, theme.accent);
-    resp
-}
-
 pub fn checkbox(ui: &mut Ui, rect: Rect, id: Id, value: &mut bool, label: &str, theme: &Theme) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     if resp.clicked() {
@@ -400,22 +372,17 @@ pub enum Icon {
     File,
     Disk,
     External,
-    Server,
-    Cloud,
     Refresh,
     Close,
     Trash,
     Check,
     Warning,
     Acorn,
-    Download,
     Eye,
     Shield,
     Bolt,
     /// Link leaving the app (↗).
-    LinkOut,
     Plus,
-    Pencil,
     Search,
     /// Two overlapping sheets: duplicates.
     Copies,
@@ -499,10 +466,6 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
             p.line_segment([at(0.0, -0.6), at(0.0, 0.6)], st);
             p.line_segment([at(-0.6, 0.0), at(0.6, 0.0)], st);
         }
-        Icon::Pencil => {
-            p.line(vec![at(-0.6, 0.6), at(-0.6, 0.25), at(0.3, -0.65), at(0.65, -0.3), at(-0.25, 0.6), at(-0.6, 0.6)], st);
-            p.line_segment([at(0.08, -0.43), at(0.43, -0.08)], st);
-        }
         Icon::Check => {
             p.line(vec![at(-0.6, 0.0), at(-0.15, 0.45), at(0.65, -0.45)], Stroke::new(w * 1.3, c));
         }
@@ -538,19 +501,6 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
                 p.circle_filled(at(0.25, 0.3), w * 0.9, c);
             }
         }
-        Icon::Server => {
-            for y in [-0.45f32, 0.35] {
-                let rr = Rect::from_min_max(at(-0.75, y - 0.3), at(0.75, y + 0.3));
-                p.rect_stroke(rr, cr(s * 0.08), st, StrokeKind::Middle);
-                p.circle_filled(at(0.45, y), w * 0.9, c);
-            }
-        }
-        Icon::Cloud => {
-            p.circle_stroke(at(-0.3, 0.1), s * 0.25, st);
-            p.circle_stroke(at(0.15, -0.12), s * 0.32, st);
-            p.circle_stroke(at(0.5, 0.18), s * 0.2, st);
-            p.line_segment([at(-0.55, 0.48), at(0.6, 0.48)], st);
-        }
         Icon::Refresh => {
             // Lucide "rotate-cw" geometry on a 24-unit grid.
             let g = |x: f32, y: f32| Pos2::new(ctr.x + (x - 12.0) * s / 24.0, ctr.y + (y - 12.0) * s / 24.0);
@@ -577,11 +527,6 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
             p.line_segment([at(0.0, -0.25), at(0.0, 0.25)], st);
             p.circle_filled(at(0.0, 0.48), w * 0.8, c);
         }
-        Icon::Download => {
-            p.line_segment([at(0.0, -0.8), at(0.0, 0.3)], st);
-            p.line(vec![at(-0.4, -0.1), at(0.0, 0.3), at(0.4, -0.1)], st);
-            p.line(vec![at(-0.75, 0.4), at(-0.75, 0.75), at(0.75, 0.75), at(0.75, 0.4)], st);
-        }
         Icon::Eye => {
             let top: Vec<Pos2> = (0..=16).map(|i| {
                 let t = i as f32 / 16.0;
@@ -597,10 +542,6 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect, c: Color32) {
         }
         Icon::Shield => {
             p.add(Shape::closed_line(vec![at(0.0, -0.85), at(0.7, -0.55), at(0.6, 0.2), at(0.0, 0.85), at(-0.6, 0.2), at(-0.7, -0.55)], st));
-        }
-        Icon::LinkOut => {
-            p.line_segment([at(-0.55, 0.55), at(0.6, -0.6)], st);
-            p.line(vec![at(-0.15, -0.6), at(0.6, -0.6), at(0.6, 0.15)], st);
         }
         Icon::Bolt => {
             p.add(Shape::convex_polygon(vec![at(0.15, -0.9), at(-0.5, 0.1), at(0.0, 0.1), at(-0.15, 0.9), at(0.5, -0.1), at(0.0, -0.1)], c, Stroke::NONE));

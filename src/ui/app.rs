@@ -3,14 +3,12 @@ use super::shader::SunburstGl;
 use super::sunburst::{Animator, View};
 use super::theme::{self, Theme};
 use super::widgets;
-use crate::delete::{self, DeleteProgress};
+use crate::delete::DeleteProgress;
 use crate::disks::{self, Volume};
-use crate::safety::Verdict;
 use crate::scan::{self, Progress, SharedTree};
 use crate::settings::Settings;
 use crate::sound::{Sfx, Sounds};
 use crate::tree::{Kind, Source};
-use crate::update::Updater;
 use crate::watch::FsWatch;
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Pos2, Rect};
 use std::collections::HashSet;
@@ -23,8 +21,6 @@ use std::time::{Duration, Instant};
 pub enum Target {
     Volume(Volume),
     Folder(PathBuf),
-    Ssh { host: String, path: String },
-    Rclone(String),
 }
 
 impl Target {
@@ -32,8 +28,6 @@ impl Target {
         match self {
             Target::Volume(v) => v.name.clone(),
             Target::Folder(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned()),
-            Target::Ssh { host, path } => format!("{host}:{path}"),
-            Target::Rclone(r) => r.clone(),
         }
     }
     pub fn same_place(&self, other: &Target) -> bool {
@@ -75,8 +69,7 @@ pub struct Session {
     pub expanding: Arc<AtomicBool>,
     /// Progress of the last folder scanned again (see [`App::rescan`]).
     pub rescan: Option<Arc<Progress>>,
-    /// Last chart geometry (used by the demo director to aim at slices).
-    pub geo: Option<super::sunburst::Geometry>,
+
     /// Free bytes on the scanned volume (disk scans only), refreshed periodically.
     pub free_space: u64,
     pub free_at: Instant,
@@ -97,8 +90,6 @@ impl Session {
             },
             Target::Volume(v) => scan::local::start(PathBuf::from(&v.mount), v.name.clone()),
             Target::Folder(p) => scan::local::start(p.clone(), target.title()),
-            Target::Ssh { host, path } => scan::remote::start_ssh(host.clone(), path.clone()),
-            Target::Rclone(r) => scan::remote::start_rclone(r.clone()),
         };
         let root = View::node(0);
         Session {
@@ -130,7 +121,7 @@ impl Session {
             watch_focus: None,
             expanding: Arc::new(AtomicBool::new(false)),
             rescan: None,
-            geo: None,
+
             free_space: 0,
             free_at: Instant::now() - Duration::from_secs(60),
             names_checked: 0,
@@ -216,7 +207,7 @@ impl Session {
         if !t.is_alive(node) || node == t.root {
             return false;
         }
-        if matches!(t.get(node).kind, Kind::Hidden | Kind::Mount) {
+        if matches!(t.get(node).kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
             return false;
         }
         if self.collector.iter().any(|c| *c == node || t.is_ancestor(*c, node)) {
@@ -248,54 +239,11 @@ pub enum Screen {
     Cleanup,
 }
 
-pub struct DeleteItem {
-    pub node: u32,
-    pub path: String,
-    pub name: String,
-    pub size: u64,
-    pub verdict: Verdict,
-}
-
-#[derive(Clone)]
-pub enum RcloneState {
-    Looking,
-    Missing,
-    Ready(Vec<crate::rclone::Remote>),
-}
-
-/// Looks for rclone and lists its remotes in the background.
-pub fn refresh_rclone(state: &Arc<Mutex<RcloneState>>, ctx: &egui::Context) {
-    let r = state.clone();
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        crate::rclone::rescan();
-        let v = if crate::rclone::available() { RcloneState::Ready(crate::rclone::remotes()) } else { RcloneState::Missing };
-        *r.lock().unwrap() = v;
-        ctx.request_repaint();
-    });
-}
-
 pub enum Modal {
     Settings,
-    Ssh { host: String, path: String },
-    /// Cloud storage: pick a remote to scan, manage accounts, install rclone.
-    Rclone { path: String, confirm_remove: Option<String> },
-    /// Add or edit an rclone account.
-    CloudAccount(Box<super::cloud::AccountForm>),
-    ConfirmDelete { session: usize, items: Vec<DeleteItem>, mode: usize, backup_folder: String, backup_remote: String, ack: bool, secure: bool },
-    Deleting { session: usize, finished_at: Option<Instant> },
-    Error { title: String, message: String },
-    /// ssh needs a key passphrase or a password.
-    SshAuth { host: String, path: String, secret: String, retry: bool },
-    /// A newer version: what is new, update or restart now, or later.
-    Update { scroll: f32, content_h: f32 },
-    /// Duplicates: confirm removing the selected copies, then follow it.
-    DupesConfirm { ack: bool, permanent: bool },
-    DupesRemoving { finished_at: Option<Instant> },
-    /// macOS: before a scan, explains how to give Full Disk Access (asked
-    /// again at every scan until it is on). `checked`: when it was last tested.
-    #[cfg(target_os = "macos")]
-    FullDiskAccess { target: Target, checked: Instant },
+    Review(super::modals::ReviewDialog),
+    Deleting { session:Option<usize>,job:Arc<DeleteProgress> },
+    Error {title:String,message:String},
 }
 
 /// Drives the animated Dock tile on macOS.
@@ -324,7 +272,6 @@ pub struct App {
     pub sessions: Vec<Session>,
     pub volumes: Vec<Volume>,
     pub volumes_at: Instant,
-    pub updater: Updater,
     pub modal: Option<Modal>,
     pub modal_opened: Instant,
     pub toasts: Toasts,
@@ -333,10 +280,6 @@ pub struct App {
     pub time: f64,
     pub dt: f32,
     pub last_frame: Instant,
-    pub rclone: Arc<Mutex<RcloneState>>,
-    /// rclone download in progress (Cloud storage dialog).
-    pub rclone_install: Option<Arc<crate::rclone::Task>>,
-    pub ssh_hosts: Vec<String>,
     pub ctx_menu: Option<CtxMenu>,
     /// The chart item under a still pointer: its key, where the pointer
     /// settled and since when (the full-path tooltip shows after a pause).
@@ -346,11 +289,8 @@ pub struct App {
     pub bin_bounce: f32,
     pub applied_theme: String,
     pub gl_error: Option<String>,
-    pub debug: super::debug::Debug,
     /// (vertical center, right edge) of the macOS traffic lights, in points.
     pub chrome: (f32, f32),
-    /// Hosts for which the user already typed a secret (to flag wrong ones).
-    pub ssh_tried: HashSet<String>,
     /// Language picker popover open in Settings.
     pub lang_picker: bool,
     /// Settings modal scroll offset and measured content height.
@@ -359,29 +299,15 @@ pub struct App {
     /// Home page scroll offset and measured content height.
     pub home_scroll: f32,
     pub home_content_h: f32,
-    /// Last time we asked GitHub for a new version.
-    pub update_checked: Instant,
-    /// Version the update window was last shown for: once per version and launch.
-    pub update_prompted: Option<String>,
-    /// "Update now" was chosen: restart as soon as the update is installed.
-    pub update_restart: bool,
     /// App icon as a texture, for the home header.
     pub logo: Option<egui::TextureHandle>,
     pub dock: DockState,
-    pub director: Option<super::director::Director>,
-    /// Named rects of clickable things, for the demo director.
-    pub marks: std::collections::HashMap<String, Rect>,
     /// Scripts of file names that the installed fonts cover.
     pub font_scripts: u32,
     /// Frames spent placing the window on the screen (done at 255).
     pub placing: u8,
     /// Folder to scan once the window is up (`squirreldisk <folder>`).
     pub open_at_start: Option<PathBuf>,
-    /// Installing the `squirreldisk` command from Settings: the outcome.
-    pub cli_job: Option<Arc<Mutex<Option<Result<(), String>>>>>,
-    /// The finished scans `squirreldisk scan` can read (see [`crate::ipc`]).
-    #[cfg(unix)]
-    pub scans: Arc<Mutex<crate::ipc::Scans>>,
     /// The duplicate finder, once opened.
     pub dupes: Option<super::dupes::DupesUi>,
     pub cleanup: Option<super::cleanup::CleanupUi>,
@@ -505,44 +431,8 @@ impl App {
             Some(Err(e)) => (None, Some(e)),
             None => (None, Some("no OpenGL context".into())),
         };
-        if let Some(gl) = cc.gl.as_ref() {
-            use eframe::glow::HasContext;
-            // SAFETY: plain queries on the context eframe just made current
-            let (vendor, renderer, version) = unsafe {
-                (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION))
-            };
-            crate::launchlog::line(&format!("OpenGL: {vendor} · {renderer} · {version}"));
-        }
         if let Some(e) = &gl_error {
             eprintln!("SquirrelDisk: falling back to CPU rendering: {e}");
-            crate::launchlog::line(&format!("CPU rendering for the chart: {e}"));
-        }
-        let rclone = Arc::new(Mutex::new(RcloneState::Looking));
-        refresh_rclone(&rclone, &cc.egui_ctx);
-        let updater = Updater::new();
-        if settings.auto_update && !scan::demo::enabled() {
-            updater.check(cc.egui_ctx.clone());
-        }
-        // system hooks: keep the folder menu pointing at this copy of the
-        // app, and set up the `squirreldisk` command once
-        if !scan::demo::enabled() {
-            if settings.folder_menu {
-                let _ = super::integration::set_folder_menu(true);
-            }
-            if !settings.cli_offered {
-                settings.cli_offered = true;
-                settings.save();
-                super::integration::install_cli_first_launch();
-            }
-        }
-        // `squirreldisk scan` asks this window before it scans by itself
-        // (never the made-up disks of the demo)
-        #[cfg(unix)]
-        let scans = Arc::new(Mutex::new(crate::ipc::Scans::default()));
-        #[cfg(unix)]
-        if let Some(socket) = crate::ipc::socket_path().filter(|_| !scan::demo::enabled()) {
-            let s = scans.clone();
-            let _ = crate::ipc::serve(socket, move |request| crate::cli::answer(&s, request));
         }
         App {
             themes: theme::all(),
@@ -553,7 +443,6 @@ impl App {
             sessions: Vec::new(),
             volumes: disks::list(),
             volumes_at: Instant::now(),
-            updater,
             modal: None,
             modal_opened: Instant::now(),
             toasts: Toasts::default(),
@@ -562,9 +451,6 @@ impl App {
             time: 0.0,
             dt: 0.016,
             last_frame: Instant::now(),
-            rclone,
-            rclone_install: None,
-            ssh_hosts: scan::remote::ssh_config_hosts(),
             ctx_menu: None,
             path_tip: None,
             bin_rect: Rect::NOTHING,
@@ -572,40 +458,22 @@ impl App {
             bin_bounce: 0.0,
             applied_theme: String::new(),
             gl_error,
-            debug: super::debug::Debug::from_env(),
-            ssh_tried: HashSet::new(),
             lang_picker: false,
             settings_scroll: 0.0,
             settings_content_h: 640.0,
             home_scroll: 0.0,
             home_content_h: 0.0,
-            update_checked: Instant::now(),
-            update_prompted: None,
-            update_restart: false,
             logo: None,
             dock: DockState::default(),
-            director: super::director::Director::from_env(),
-            marks: Default::default(),
             open_at_start: None,
-            cli_job: None,
             placing: if std::env::var("SQD_WINDOW").is_ok() { u8::MAX } else { 0 },
             font_scripts: 0,
             chrome: if cfg!(target_os = "macos") { (15.0, 68.0) } else { (22.0, 0.0) },
-            #[cfg(unix)]
-            scans,
             dupes: None,
             cleanup: None,
             settings,
         }
     }
-
-    /// Gives `squirreldisk scan` the finished scans of local folders.
-    #[cfg(unix)]
-    fn publish_scans(&self) {
-        let done = self.sessions.iter().filter(|s| s.was_done && s.progress.error.lock().unwrap().is_none() && s.source().is_local());
-        self.scans.lock().unwrap().set(done.map(|s| (s.tree.clone(), s.watch.is_some())));
-    }
-
 
     /// Mirrors scan progress in the Dock icon: the ring fills up and the acorn
     /// wobbles while scanning, then it hops once and returns to the full icon.
@@ -648,13 +516,6 @@ impl App {
                 self.dock.shown = true;
                 self.dock.last = Some(now);
             }
-        }
-    }
-
-    /// Registers a clickable rect (only needed by the demo director).
-    pub fn mark(&mut self, name: impl Into<String>, rect: Rect) {
-        if self.director.is_some() {
-            self.marks.insert(name.into(), rect);
         }
     }
 
@@ -727,49 +588,6 @@ impl App {
         }
     }
 
-    /// Keeps the app current: checks every 6 hours and, if allowed, downloads
-    /// new versions in the background so a restart is all that's needed.
-    fn auto_update(&mut self, ctx: &egui::Context) {
-        if scan::demo::enabled() {
-            return;
-        }
-        use crate::update::State;
-        let state = self.updater.state();
-        if self.settings.auto_update
-            && self.update_checked.elapsed() > Duration::from_secs(3600)
-            && matches!(state, State::Idle | State::UpToDate | State::Failed(_))
-        {
-            self.update_checked = Instant::now();
-            self.updater.check(ctx.clone());
-        }
-        if self.settings.auto_install {
-            if let State::Available(r) = &state {
-                if r.installable() {
-                    self.updater.install(r.clone(), ctx.clone());
-                }
-            }
-        }
-        self.offer_update(&state);
-    }
-
-    /// Opens the update window for a version that is installed and waits for
-    /// a restart, or that waits to be installed. Once per version, and never
-    /// over a scan or another window.
-    pub fn offer_update(&mut self, state: &crate::update::State) {
-        use crate::update::State;
-        let version = match state {
-            State::Ready(v) => v,
-            State::Available(r) if !self.settings.auto_install && r.installable() => &r.version,
-            _ => return,
-        };
-        let busy = self.modal.is_some() || self.ctx_menu.is_some() || self.drag.is_some() || self.director.is_some() || self.sessions.iter().any(|s| s.is_scanning());
-        if busy || self.update_prompted.as_ref() == Some(version) {
-            return;
-        }
-        self.update_prompted = Some(version.clone());
-        self.open_modal(Modal::Update { scroll: 0.0, content_h: 300.0 });
-    }
-
     pub fn sfx(&mut self, s: Sfx) {
         if self.settings.sound {
             let vol = self.settings.volume;
@@ -785,7 +603,10 @@ impl App {
     }
 
     pub fn start_session(&mut self, target: Target) {
-        // on the duplicates screen, what is picked becomes a place to compare
+        let path=match &target {Target::Folder(p)=>p.as_path(),Target::Volume(v)=>std::path::Path::new(&v.mount)};
+        if !scan::demo::enabled() && !crate::storage::folder(path){
+            self.open_modal(Modal::Error{title:"Unavailable folder".into(),message:crate::storage::SKIP.into()});return;
+        }
         if self.screen == Screen::Dupes {
             if let Some(d) = self.dupes.as_mut() {
                 d.add_place(super::dupes::place_for(&target));
@@ -801,11 +622,6 @@ impl App {
             if self.sessions.iter().any(|s| s.target.same_place(&target)) {
                 return;
             }
-        }
-        #[cfg(target_os = "macos")]
-        if matches!(target, Target::Volume(_) | Target::Folder(_)) && !scan::demo::enabled() && !super::macos::has_full_disk_access() {
-            self.open_modal(Modal::FullDiskAccess { target, checked: Instant::now() });
-            return;
         }
         self.begin_session(target);
     }
@@ -867,23 +683,23 @@ impl App {
     fn poll_sessions(&mut self, ctx: &egui::Context) {
         let mut sounds: Vec<Sfx> = Vec::new();
         let mut toasts: Vec<(String, Color32)> = Vec::new();
-        let mut auth_needed: Option<(String, String)> = None;
         let watch_enabled = self.settings.watch_fs;
         for s in self.sessions.iter_mut() {
+            if !watch_enabled { s.watch=None; s.pending.clear(); }
             // scan finished?
             if !s.was_done && s.progress.is_done() {
                 s.was_done = true;
                 if let Some(e) = s.progress.error.lock().unwrap().clone() {
-                    if let (Target::Ssh { host, path }, true) = (&s.target, scan::remote::is_auth_error(&e)) {
-                        auth_needed = Some((host.clone(), path.clone()));
-                    } else if e != "cancelled" {
+                    if e != "cancelled" {
                         toasts.push((format!("{}: {e}", s.title), self.theme.danger));
                         sounds.push(Sfx::Error);
                     }
                 } else {
                     // A finished scan speaks for itself: no toast, just the (optional) sound.
                     sounds.push(Sfx::Success);
-                    if watch_enabled && s.source().is_local() {
+                    let skipped=s.progress.errors.load(Ordering::Relaxed);
+                    if skipped>0 {toasts.push((format!("{skipped} entries skipped · Limited access or unavailable files"), self.theme.warn));}
+                    if watch_enabled && !s.progress.cancelled() && s.source().is_local() {
                         let root = s.tree.read().unwrap().root_path.clone();
                         s.watch = FsWatch::new(std::path::Path::new(&root));
                     }
@@ -929,6 +745,8 @@ impl App {
                     s.collector.retain(|c| !done.contains(c));
                     // once per job: completions arrive frame after frame
                     if !d.sounded.swap(true, Ordering::Relaxed) {
+                        let colors:Vec<Color32>=self.theme.wheel.iter().map(|c|Color32::from_rgb(c[0],c[1],c[2])).collect();
+                        self.particles.confetti(ctx.content_rect(),&colors);
                         sounds.push(Sfx::Crunch);
                     }
                 }
@@ -940,30 +758,11 @@ impl App {
         for (t, c) in toasts {
             self.toasts.push(t, c);
         }
-        if let Some((host, path)) = auth_needed {
-            let retry = self.ssh_tried.contains(&host);
-            self.ssh_tried.insert(host.clone());
-            self.open_modal(Modal::SshAuth { host, path, secret: String::new(), retry });
-        }
         for snd in sounds {
             self.sfx(snd);
         }
     }
 
-    pub fn start_delete(&mut self, session: usize, items: Vec<DeleteItem>, mode: delete::Mode) {
-        let Some(s) = self.sessions.get_mut(session) else { return };
-        let (source, root) = {
-            let t = s.tree.read().unwrap();
-            (t.source.clone(), t.root_path.clone())
-        };
-        let list: Vec<delete::Item> = items
-            .into_iter()
-            .filter(|i| !i.verdict.is_forbidden())
-            .map(|i| delete::Item { node: i.node, path: i.path, size: i.size })
-            .collect();
-        s.delete = Some(delete::start(list, mode, source, root));
-        self.open_modal(Modal::Deleting { session, finished_at: None });
-    }
 }
 
 /// Maps a batch of changed paths to tree updates.
@@ -978,11 +777,12 @@ fn apply_fs_changes(tree: &SharedTree, paths: Vec<PathBuf>) {
             if id == crate::tree::NONE {
                 continue;
             }
-            if exact && !p.exists() && id != t.root {
+            let md=crate::storage::checked(&p);
+            if exact && md.as_ref().is_err_and(|e|e.kind()==std::io::ErrorKind::NotFound) && id != t.root {
                 removed.push(id);
                 continue;
             }
-            let dir = if exact && t.get(id).kind == Kind::Dir && !(p.exists() && !p.is_dir()) { id } else if exact { t.get(id).parent } else { id };
+let dir=if exact && t.get(id).kind==Kind::Dir && md.is_ok_and(|m|m.is_dir()){id}else if exact{t.get(id).parent}else{id};
             if dir != crate::tree::NONE && t.get(dir).kind == Kind::Dir {
                 dirs.insert(dir);
             }
@@ -1002,7 +802,6 @@ fn apply_fs_changes(tree: &SharedTree, paths: Vec<PathBuf>) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        crate::launchlog::first_frame();
         #[cfg(target_os = "macos")]
         match super::macos::traffic_lights(frame) {
             Some(Some(c)) => self.chrome = c,
@@ -1024,15 +823,9 @@ impl eframe::App for App {
         self.last_frame = now;
         self.time += self.dt as f64;
         self.apply_theme(&ctx);
-        self.direct(&ctx);
-        self.marks.clear();
-        self.debug_hooks(&ctx);
         self.poll_sessions(&ctx);
-        #[cfg(unix)]
-        self.publish_scans();
         self.fonts_for_names(&ctx);
         self.update_dock(&ctx);
-        self.auto_update(&ctx);
         if let Some(snd) = self.sounds.as_mut() {
             snd.tick();
         }
@@ -1043,7 +836,7 @@ impl eframe::App for App {
 
         // dropped folders → scan
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(p) = dropped.into_iter().find(|p| p.is_dir()) {
+        if let Some(p) = dropped.into_iter().next().filter(|_|self.modal.is_none()) {
             self.start_session(Target::Folder(p));
         }
 
@@ -1073,7 +866,7 @@ impl eframe::App for App {
         // keyboard shortcuts
         // ⌘, (Ctrl+, elsewhere) opens Settings from anywhere, like every Mac app.
         let open_settings = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Comma));
-        if open_settings && !matches!(self.modal, Some(Modal::Deleting { .. } | Modal::DupesRemoving { .. }) | Some(Modal::Settings)) {
+        if open_settings && self.modal.is_none() {
             self.ctx_menu = None;
             self.open_modal(Modal::Settings);
         }
@@ -1085,10 +878,10 @@ impl eframe::App for App {
             }
         }
         let (esc, back) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Backspace)));
-        if esc {
+        if esc && !matches!(self.modal,Some(Modal::Deleting{..})) {
             if self.ctx_menu.is_some() {
                 self.ctx_menu = None;
-            } else if self.modal.as_ref().is_some_and(|m| !matches!(m, Modal::Deleting { .. } | Modal::DupesRemoving { .. })) {
+            } else if self.modal.as_ref().is_some_and(|m| !matches!(m, Modal::Deleting { .. })) {
                 self.modal = None;
             } else if self.drag.is_some() {
                 self.drag = None;
@@ -1138,14 +931,14 @@ impl eframe::App for App {
         }
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(d) = self.director.as_mut() {
-            d.inject(raw);
-        }
-    }
-
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        self.settings.save();
+        self.modal=None;
+        if let Some(mut d)=self.dupes.take(){d.stop();if let Some(job)=d.removing{job.cancel.store(true,Ordering::Relaxed);}}
+        for s in &mut self.sessions{
+            s.watch=None;
+            if let Some(p)=&s.rescan{p.cancel.store(true,Ordering::Relaxed);}
+            if let Some(p)=&s.delete{p.cancel.store(true,Ordering::Relaxed);}
+        }
         if let (Some(gl), Some(r)) = (gl, &self.gl) {
             if let Ok(r) = r.lock() {
                 r.destroy(gl);
@@ -1162,114 +955,13 @@ impl eframe::App for App {
     }
 }
 
-/// Opens a path with the OS default handler, or reveals it in the file manager.
-pub fn os_open(path: &str, reveal: bool) {
-    #[cfg(windows)]
-    {
-        // The shell's own calls take the path as it is. Explorer's command
-        // line doesn't: a quoted "/select,…" (as Rust writes it when the
-        // path has a space), a comma or a \\?\ prefix make it open Documents
-        // instead (#94). It is only the fallback.
-        let path = win_shell::plain_path(path);
-        std::thread::spawn(move || {
-            if !win_shell::open(&path, reveal) {
-                use std::os::windows::process::CommandExt;
-                let mut cmd = std::process::Command::new("explorer");
-                if reveal {
-                    cmd.raw_arg(format!("/select,\"{}\"", path.trim_end_matches('\\')));
-                } else {
-                    cmd.raw_arg(format!("\"{path}\""));
-                }
-                let _ = cmd.spawn();
-            }
-        });
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("open");
-        if reveal {
-            cmd.arg("-R");
-        }
-        cmd.arg(path);
-        let _ = cmd.spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut cmd = std::process::Command::new("xdg-open");
-        let p = std::path::Path::new(path);
-        if reveal {
-            cmd.arg(p.parent().unwrap_or(p));
-        } else {
-            cmd.arg(p);
-        }
-        let _ = cmd.spawn();
-    }
-}
-
-/// Opening and revealing through the Windows shell.
-#[cfg_attr(not(windows), allow(dead_code))]
-mod win_shell {
-    /// A local path as the shell expects it: backslashes, without the
-    /// `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`).
-    /// Web addresses are left alone.
-    pub fn plain_path(p: &str) -> String {
-        if p.contains("://") {
-            return p.to_string();
-        }
-        let p = p.replace('/', "\\");
-        if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else if let Some(rest) = p.strip_prefix(r"\\?\") {
-            rest.to_string()
-        } else {
-            p
-        }
-    }
-
-    /// Opens `path` with its default program, or shows it selected in its
-    /// folder. False if the shell couldn't.
-    #[cfg(windows)]
-    pub fn open(path: &str, reveal: bool) -> bool {
-        use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-        use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW};
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        // SAFETY: COM is set up and torn down on this (fresh) thread; every
-        // string is NUL-terminated and outlives the calls; the item list is
-        // freed once used.
-        unsafe {
-            let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
-            let ok = if reveal {
-                let item = ILCreateFromPathW(wide(path).as_ptr());
-                if item.is_null() {
-                    false
-                } else {
-                    let hr = SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
-                    ILFree(item);
-                    hr >= 0
-                }
-            } else {
-                let r = ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(path).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
-                r as isize > 32
-            };
-            if com >= 0 {
-                CoUninitialize();
-            }
-            ok
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn plain_paths() {
-            use super::plain_path;
-            assert_eq!(plain_path(r"\\?\C:\Program Files\A, B"), r"C:\Program Files\A, B");
-            assert_eq!(plain_path(r"\\?\UNC\nas\share\x"), r"\\nas\share\x");
-            assert_eq!(plain_path("C:/Users/me/x y"), r"C:\Users\me\x y");
-            assert_eq!(plain_path(r"\\nas\share"), r"\\nas\share");
-            assert_eq!(plain_path("https://example.com/a?b=c/d"), "https://example.com/a?b=c/d");
-        }
+/// Reveal only. Opening arbitrary content could launch apps or URLs.
+pub fn reveal(path:&str){
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSArray,NSString,NSURL};
+    if !scan::demo::enabled() && crate::storage::checked(path.as_ref()).is_ok(){
+        let url=NSURL::fileURLWithPath(&NSString::from_str(path));
+        NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
     }
 }
 

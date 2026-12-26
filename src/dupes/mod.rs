@@ -74,7 +74,7 @@ pub struct Copy {
     /// Last modified, as (year, month, day).
     pub modified: (u16, u8, u8),
     /// Last modified, in seconds since the epoch (0: unknown).
-    pub mtime: i64,
+    pub mtime:(i64,i64),
     pub identity:(u64,u64),
     /// Chosen for removal.
     pub marked: bool,
@@ -89,7 +89,7 @@ pub struct Copy {
 impl Copy {
     pub fn new(path: String, place: usize, modified: (u16, u8, u8)) -> Copy {
         let locked = in_library(&path);
-        Copy { path, place, modified, identity:(0,0), mtime: 0, marked: false, protected: false, locked, shares: false }
+        Copy { path, place, modified, identity:(0,0), mtime:(0,0), marked: false, protected: false, locked, shares: false }
     }
     pub fn name(&self) -> &str {
         self.path.rsplit_once(['/', '\\']).map(|(_, n)| n).unwrap_or(&self.path)

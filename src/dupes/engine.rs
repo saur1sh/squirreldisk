@@ -33,7 +33,7 @@ pub struct FoundFile {
     pub place: usize,
     pub path: String,
     pub mtime: i64,
-    pub identity:(u64,u64),
+    pub identity:(u64,u64),pub nanos:i64,
     pub shares_data: bool,
 }
 
@@ -262,7 +262,7 @@ struct Entry {
     exec: usize,
     path: String,
     size: u64,
-    mtime: i64,
+    mtime: i64,nanos:i64,linked:bool,
     dev: u64,
     ino: u64,
     clone: Option<u64>,
@@ -458,7 +458,7 @@ let machine=usize::MAX;
             exec,
             path: f.path,
             size: f.size,
-            mtime: f.mtime,
+            mtime: f.mtime,nanos:f.nanos,linked:f.nlink>1,
             dev: f.dev,
             ino: f.ino,
             clone: f.clone,
@@ -548,7 +548,7 @@ let digest=hash::to_hex(fingerprint);
                 .map(|m| {
                     let e = &self.entries[*m];
                     let shares = e.clone.is_some_and(|c| clones.get(&(e.dev, c)).copied().unwrap_or(0) > 1);
-                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, identity:(e.dev,e.ino), shares_data: shares }
+                    FoundFile { place: e.place, path: e.path.clone(), mtime: e.mtime, identity:(e.dev,e.ino), nanos:e.nanos,shares_data:shares||e.linked }
                 })
                 .collect();
             out.push(FoundGroup { key: (size.rotate_left(17)) ^ (min as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15), size, digest, files });

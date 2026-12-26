@@ -38,7 +38,7 @@ fn snapshot(path:&Path,cancel:&AtomicBool)->io::Result<Snapshot>{
 }
 
 pub enum Selection {
-    Nodes(Vec<(u32,String,bool,u64)>),
+    Nodes(Vec<(u32,String,bool,u64,crate::storage::FileId)>),
     Duplicates(Vec<remove::Batch>),
 }
 
@@ -49,7 +49,7 @@ struct Item {
 fn current(t:&remove::Target,size:u64)->io::Result<Stamp>{
     let m=storage::checked(t.path.as_ref())?;
     let stamp=Stamp::of(&m);
-    if !m.is_file()||stamp.len!=size||stamp.id!=t.identity||stamp.modified.0!=t.mtime {
+    if !m.is_file()||stamp.len!=size||stamp.id!=t.identity||stamp.modified!=t.mtime || t.identity.1==0 {
         return Err(io::Error::other("Changed since comparison"));
     }
     Ok(stamp)
@@ -64,12 +64,12 @@ impl Review {
     pub fn prepare(selection:Selection,cancel:&AtomicBool)->Self {
         let mut review=Self::default();
         match selection{
-            Selection::Nodes(nodes)=>for (node,name,dir,size) in nodes {
+            Selection::Nodes(nodes)=>for (node,name,dir,size,id) in nodes {
                 if cancel.load(Ordering::Relaxed){break}
                 let path=PathBuf::from(name);
                 match snapshot(&path,cancel){
-                    Ok(expected) if expected[&path].dir==dir=>review.items.push(Item{path,node:Some(node),size,expected,keep:None}),
-                    Ok(_)=>review.skipped.push(format!("{} — type changed",path.display())),
+                    Ok(expected) if expected[&path].dir==dir && id.ino!=0 && expected[&path].id==(id.dev,id.ino)&&expected[&path].modified==(id.mtime,id.nanos)=>review.items.push(Item{path,node:Some(node),size,expected,keep:None}),
+                    Ok(_)=>review.skipped.push(format!("{} — changed since scan. Rescan to review",path.display())),
                     Err(e)=>review.skipped.push(format!("{} — {e}",path.display()))
                 }
             },
@@ -98,7 +98,7 @@ impl Review {
         self.items.iter().map(|i|{
             let mut text=format!("Trash  ·  {}   {}",crate::tree::fmt_size(i.size),i.path.display());
             if let Some((k,_))=&i.keep{text.push_str(&format!("\nKeep    {}",k.display()));}
-            if let Verdict::Caution(reason)=Rules::current().check(&i.path.to_string_lossy()){text.push_str(&format!("\nCaution  ·  {reason}"))}
+            if let Verdict::Caution(reason)=Rules::current().check(&i.path.to_string_lossy()){text.push_str(&format!("\nCaution  ·  {}",crate::i18n::tr_reason(&reason)))}
             text
         }).chain(self.skipped.iter().map(|s|format!("Skipped  ·  {s}")))
     }

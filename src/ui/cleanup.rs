@@ -112,7 +112,6 @@ pub fn tip_line(h: &Hit) -> String {
 #[derive(Default)]
 pub struct CleanupUi {
     pub target: Option<Target>,
-    /// Ticks the user changed; the rest follow the rule (all but `review`).
     picked: HashMap<u32, bool>,
     closed: HashSet<What>,
     scroll: f32,
@@ -120,7 +119,7 @@ pub struct CleanupUi {
 
 impl CleanupUi {
     fn is_picked(&self, h: &Hit) -> bool {
-        self.picked.get(&h.node).copied().unwrap_or(!Rules::builtin().rule(h.rule).review)
+self.picked.get(&h.node).copied().unwrap_or(false)
     }
 }
 
@@ -370,7 +369,7 @@ impl App {
                 self.bin_bounce = 1.0;
                 self.sfx(Sfx::Plop);
             }
-            if widgets::button_ex(ui, del, Id::new("clean-delete"), tr("Delete…"), Some(Icon::Trash), BtnStyle::Danger, &theme, any).clicked() {
+            if widgets::button_ex(ui, del, Id::new("clean-delete"), "Review…", Some(Icon::Trash), BtnStyle::Danger, &theme, any).clicked() {
                 self.open_delete_nodes(si, picked);
             }
         }
@@ -456,7 +455,7 @@ impl App {
         }
         drop(t);
         if let Some(path) = reveal {
-            super::app::os_open(&path, true);
+            super::app::reveal(&path);
         }
     }
 

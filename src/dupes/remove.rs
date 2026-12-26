@@ -9,7 +9,7 @@ use std::path::Path;
 pub struct Target {
     pub path:String,
     pub identity:(u64,u64),
-    pub mtime:i64,
+    pub mtime:(i64,i64),
     pub frees:bool,
 }
 #[derive(Clone,Debug)]

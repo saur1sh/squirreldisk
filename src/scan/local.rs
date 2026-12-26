@@ -8,7 +8,7 @@
 use super::{platform, Progress, ScanHandle, ScanLimits, SharedTree};
 use crate::tree::{Kind, Source, Tree, F_DENIED, F_DONE, F_EXPANDABLE, NONE};
 use std::collections::{HashSet, VecDeque};
-use std::ffi::OsString;
+use crate::storage::FileId;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -29,9 +29,9 @@ struct Ctx {
 
 #[derive(Default)]
 struct Listing {
-    dirs: Vec<(String, u64)>,
+    dirs: Vec<(String,u64,FileId)>,
     mounts: Vec<String>,
-    files: Vec<(String, u64)>,
+    files: Vec<(String,u64,FileId)>,
     small_size: u64,
     small_count: u32,
     denied: bool,
@@ -47,7 +47,7 @@ impl Listing {
 fn list_dir(path: &Path, ctx: &Ctx, all_files: bool) -> Listing {
     let mut out = Listing::default();
     if !ctx.boundary.as_ref().is_some_and(|b| b.check(path).is_ok_and(|m|m.is_dir())) { out.denied=true; ctx.progress.errors.fetch_add(1, Ordering::Relaxed); return out; }
-    let mut files: Vec<(OsString, u64)> = Vec::new();
+    let mut files: Vec<(String,u64,FileId)> = Vec::new();
     let mut nfiles = 0u64;
     let mut bytes = 0u64;
     #[cfg(target_os = "macos")]
@@ -68,9 +68,9 @@ fn list_dir(path: &Path, ctx: &Ctx, all_files: bool) -> Listing {
     if files.len() > max {
         files.select_nth_unstable_by(max, |a, b| b.1.cmp(&a.1));
     }
-    for (i, (name, size)) in files.into_iter().enumerate() {
+    for (i, (name, size,id)) in files.into_iter().enumerate() {
         if i < max && size >= keep_min {
-            out.files.push((name.to_string_lossy().into_owned(), size));
+            out.files.push((name,size,id));
         } else {
             out.small_size += size;
             out.small_count += 1;
@@ -80,11 +80,12 @@ fn list_dir(path: &Path, ctx: &Ctx, all_files: bool) -> Listing {
 }
 
 #[cfg(target_os = "macos")]
-fn gather_bulk(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsString, u64)>, nfiles: &mut u64, bytes: &mut u64) -> bool {
+fn gather_bulk(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(String,u64,FileId)>, nfiles: &mut u64, bytes: &mut u64) -> bool {
     use platform::RawKind;
     let Ok(entries) = platform::list_bulk(path) else { return false };
     for e in entries {
         if e.dataless {ctx.progress.errors.fetch_add(1,Ordering::Relaxed); continue;}
+        let id=FileId{dev:e.dev,ino:e.ino,mtime:e.mtime,nanos:e.nanos};
         match e.kind {
             RawKind::Link | RawKind::Other => {}
             RawKind::MountPoint => out.mounts.push(e.name),
@@ -95,7 +96,7 @@ fn gather_bulk(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStr
                 if !ctx.allowed_devs.is_empty() && !ctx.allowed_devs.contains(&e.dev) {
                     out.mounts.push(e.name);
                 } else {
-                    out.dirs.push((e.name, 0));
+                    out.dirs.push((e.name,0,id));
                 }
             }
             RawKind::File => {
@@ -111,7 +112,7 @@ fn gather_bulk(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStr
                 }
                 *nfiles += 1;
                 *bytes += alloc;
-                files.push((OsString::from(e.name), alloc));
+                files.push((e.name,alloc,id));
             }
         }
     }
@@ -137,7 +138,7 @@ fn is_cloud_placeholder_dir(md: &std::fs::Metadata) -> bool {
     }
 }
 
-fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsString, u64)>, nfiles: &mut u64, bytes: &mut u64) -> bool {
+fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(String,u64,FileId)>, nfiles: &mut u64, bytes: &mut u64) -> bool {
     let Ok(rd) = std::fs::read_dir(path) else { return false };
     for entry in rd {
         let Ok(entry) = entry else {
@@ -160,6 +161,7 @@ fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStri
         if md.is_symlink() || platform::is_dataless(&md) {ctx.progress.errors.fetch_add(1, Ordering::Relaxed);continue;}
         let epath = entry.path();
         let info = platform::info(&md, &epath);
+        let Ok(name)=entry.file_name().into_string() else {continue};
         if ft.is_dir() {
             if is_cloud_placeholder_dir(&md) {
                 continue;
@@ -167,11 +169,11 @@ fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStri
             if ctx.skip.iter().any(|s| s == &epath) {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
+
             if !ctx.allowed_devs.is_empty() && cfg!(unix) && !ctx.allowed_devs.contains(&info.dev) {
                 out.mounts.push(name);
             } else {
-                out.dirs.push((name, info.alloc));
+                out.dirs.push((name,info.alloc,FileId::of(&md)));
                 *bytes += info.alloc;
             }
         } else {
@@ -183,7 +185,7 @@ fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStri
             }
             *nfiles += 1;
             *bytes += alloc;
-            files.push((entry.file_name(), alloc));
+            files.push((name,alloc,FileId::of(&md)));
         }
     }
     true
@@ -192,16 +194,16 @@ fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStri
 fn insert_listing(tree: &mut Tree, node: u32, l: &Listing) -> Vec<(u32, String)> {
     let mut new_dirs = Vec::with_capacity(l.dirs.len());
     let mut total = 0u64;
-    for (name, own) in &l.dirs {
+    for (name,own,file_id) in &l.dirs {
         let id = tree.add_child(node, name, Kind::Dir, *own, 0);
-        total += own;
+        tree.get_mut(id).file_id=*file_id;total += own;
         new_dirs.push((id, name.clone()));
     }
     for name in &l.mounts {
         tree.add_child(node, name, Kind::Mount, 0, 0);
     }
-    for (name, size) in &l.files {
-        tree.add_child(node, name, Kind::File, *size, 1);
+    for (name,size,file_id) in &l.files {
+        let id=tree.add_child(node,name,Kind::File,*size,1);tree.get_mut(id).file_id=*file_id;
     }
     if l.small_count > 0 {
         let id = tree.add_child(node, SMALL_FILES_NAME, Kind::SmallFiles, l.small_size, l.small_count);
@@ -300,6 +302,7 @@ pub fn run(tree: SharedTree, root: &Path, progress: Arc<Progress>, limits: ScanL
     };
     // The root directory itself.
     let root_id = tree.read().unwrap().root;
+    if let Ok(md)=root.symlink_metadata(){tree.write().unwrap().get_mut(root_id).file_id=FileId::of(&md);}
     let q = Queue { state: Mutex::new((VecDeque::from([(root_id, root.to_path_buf())]), 0)), cv: Condvar::new() };
     std::thread::scope(|s| {
         for _ in 0..threads.max(1) {
@@ -389,7 +392,7 @@ pub fn expand_small(tree: &SharedTree, small: u32) -> bool {
     t.remove(small);
     let mut rest_size = listing.small_size;
     let mut rest_count = listing.small_count;
-    for (name, size) in &listing.files {
+    for (name,size,file_id) in &listing.files {
         if existing.contains(name) {
             continue;
         }
@@ -397,7 +400,7 @@ pub fn expand_small(tree: &SharedTree, small: u32) -> bool {
             rest_count += 1;
             continue;
         }
-        t.add_child_sized(dir, name, Kind::File, *size, 1);
+        let id=t.add_child_sized(dir,name,Kind::File,*size,1);t.get_mut(id).file_id=*file_id;
     }
     if rest_count > 0 {
         let id = t.add_child_sized(dir, SMALL_FILES_NAME, Kind::SmallFiles, rest_size, rest_count);
@@ -430,7 +433,7 @@ pub fn refresh_dir(tree: &SharedTree, dir: u32) {
         t.children(dir).filter(|c| t.get(*c).kind == Kind::Dir).map(|c| t.get(c).name.to_string()).collect()
     };
     let mut new_trees = Vec::new();
-    for (name, _) in &listing.dirs {
+    for (name, _,_) in &listing.dirs {
         if !known.contains(name) {
             let sub = scan_blocking(&path.join(name), ScanLimits::default(), Arc::new(Progress::default()));
             new_trees.push((name.clone(), sub));
@@ -440,6 +443,7 @@ pub fn refresh_dir(tree: &SharedTree, dir: u32) {
     if !t.is_alive(dir) {
         return;
     }
+    if let Ok(md)=path.symlink_metadata(){t.get_mut(dir).file_id=FileId::of(&md);}
     let listed: HashSet<&str> = listing.dirs.iter().map(|d| d.0.as_str()).collect();
     let children: Vec<u32> = t.children(dir).collect();
     for c in children {
@@ -456,8 +460,8 @@ pub fn refresh_dir(tree: &SharedTree, dir: u32) {
     for name in &listing.mounts {
         t.add_child(dir, name, Kind::Mount, 0, 0);
     }
-    for (name, size) in &listing.files {
-        t.add_child_sized(dir, name, Kind::File, *size, 1);
+    for (name,size,file_id) in &listing.files {
+        let id=t.add_child_sized(dir,name,Kind::File,*size,1);t.get_mut(id).file_id=*file_id;
     }
     if listing.small_count > 0 {
         let id = t.add_child_sized(dir, SMALL_FILES_NAME, Kind::SmallFiles, listing.small_size, listing.small_count);
@@ -504,7 +508,7 @@ fn swap_in_rescan(tree: &SharedTree, dir: u32, progress: &Arc<Progress>) {
     for c in sub.children(sub.root) {
         t.graft_node(dir, &sub, c, &sub.get(c).name);
     }
-    t.get_mut(dir).flags = sub.get(sub.root).flags;
+    t.get_mut(dir).flags = sub.get(sub.root).flags; t.get_mut(dir).file_id=sub.get(sub.root).file_id;
 }
 
 #[cfg(test)]

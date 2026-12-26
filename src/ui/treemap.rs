@@ -282,11 +282,6 @@ impl TreemapState {
         self.settled = !moving;
     }
 
-    /// Centre of a tile's header (or of the tile), for the demo director.
-    pub fn center_of(&self, key: u64) -> Option<Pos2> {
-        self.anims.get(&key).filter(|a| a.alive).map(|a| if a.tile.nested { Pos2::new(a.rect.center().x, a.rect.top() + HEADER / 2.0) } else { a.rect.center() })
-    }
-
     /// Current colour of a tile (used by the side list).
     pub fn color_of(&self, key: u64) -> Option<Color32> {
         self.anims.get(&key).filter(|a| a.alive).map(|a| a.tile.color)
@@ -401,7 +396,7 @@ impl App {
             if let Some(t) = &hit {
                 if matches!(t.kind, SegKind::Node(Kind::File)) && self.sessions[si].source().is_local() {
                     let path = self.sessions[si].tree.read().unwrap().path(t.node);
-                    super::app::os_open(&path, false);
+                    super::app::reveal(&path);
                 }
             }
         }

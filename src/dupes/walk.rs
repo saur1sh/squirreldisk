@@ -14,7 +14,7 @@ pub struct Found {
     pub mtime: i64,
     pub dev: u64,
     pub ino: u64,
-    pub nlink: u32,
+    pub nanos:i64, pub nlink:u32,
     /// APFS: id of the data shared with exact clones of this file.
     pub clone: Option<u64>,
 }
@@ -105,7 +105,7 @@ fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size
                         counters.bytes.fetch_add(e.len, Ordering::Relaxed);
                         if e.len >= min_size.max(1) {
                             let path = dir.join(&e.name).to_string_lossy().into_owned();
-                            emit(Found { path, size: e.len, mtime: e.mtime, dev: e.dev, ino: e.ino, nlink: e.nlink, clone: e.clone });
+                            emit(Found { path, size: e.len, mtime: e.mtime,nanos:e.nanos, dev: e.dev, ino: e.ino, nlink: e.nlink, clone: e.clone });
                         }
                     }
                     _ => {}
@@ -130,10 +130,10 @@ fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size
             }
             counters.files.fetch_add(1, Ordering::Relaxed);
             counters.bytes.fetch_add(md.len(), Ordering::Relaxed);
-            if md.len() >= min_size.max(1) {
+            if md.len() >= min_size.max(1) && e.path().to_str().is_some() {
                 let (dev, ino, nlink) = id_of(&md).unwrap_or((0, 0, 1));
                 let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-                emit(Found { path: e.path().to_string_lossy().into_owned(), size: md.len(), mtime, dev, ino, nlink, clone: None });
+                emit(Found { path: e.path().to_string_lossy().into_owned(), size: md.len(), mtime,nanos:std::os::unix::fs::MetadataExt::mtime_nsec(&md),dev,ino,nlink, clone: None });
             }
         }
     }

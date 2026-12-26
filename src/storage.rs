@@ -45,11 +45,22 @@ pub fn disk(m:&libc::statfs)->bool {
     m.f_flags & libc::MNT_LOCAL as u32 !=0 && field(&m.f_mntfromname).as_bytes().starts_with(b"/dev/disk")
 }
 
+/// Identity and modification time captured at listing, before a review opens.
+#[derive(Default,Clone,Copy,Debug,PartialEq,Eq)]
+pub struct FileId {
+    pub dev:u64, pub ino:u64, pub mtime:i64, pub nanos:i64
+}
+impl FileId {
+    pub fn of(md:&Metadata)->Self {
+        use std::os::unix::fs::MetadataExt;
+        Self{dev:md.dev(),ino:md.ino(),mtime:md.mtime(),nanos:md.mtime_nsec()}
+    }
+}
 #[derive(Clone)]
 pub struct Boundary { excluded: Vec<PathBuf> }
 impl Boundary {
     pub fn current()->io::Result<Self>{
-        let excluded=mounts()?.iter().filter(|m|!disk(m)).map(|m|PathBuf::from(field(&m.f_mntonname)).to_ascii_lowercase().into()).collect();
+        let excluded=mounts()?.iter().filter(|m|!disk(m)).map(|m|PathBuf::from(field(&m.f_mntonname).to_ascii_lowercase())).collect();
         Ok(Self{excluded})
     }
     pub fn permits(&self,p:&Path)->bool{

@@ -1,11 +1,10 @@
 //! Home screen: disks, recent scans and other sources.
 
-use super::app::{App, Modal, RcloneState, Screen, Target};
+use super::app::{App, Modal, Screen, Target};
 use super::theme::{lerp_color, with_alpha};
 use super::widgets::{self, bold, cr, font, BtnStyle, Icon};
 use crate::i18n::{tr, tr_status, trf};
 use crate::tree::fmt_size;
-use crate::update::State as UpState;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::sync::atomic::Ordering;
 
@@ -53,14 +52,13 @@ impl App {
                 ui.ctx().load_texture("app-icon", img, egui::TextureOptions::LINEAR)
             });
             p.image(tex.id(), logo, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-            p.text(Pos2::new(x0 + 58.0, y + 8.0), Align2::LEFT_TOP, "SquirrelDisk", widgets::brand(26.0), theme.text);
-            p.text(Pos2::new(x0 + 59.0, y + 40.0), Align2::LEFT_TOP, tr("See what's using your disk space, and clean it up safely."), font(13.0), theme.text_dim);
+            p.text(Pos2::new(x0 + 58.0, y + 8.0), Align2::LEFT_TOP, "SquirrelDisk Offline", widgets::brand(26.0), theme.text);
+p.text(Pos2::new(x0+59.0,y+40.0),Align2::LEFT_TOP,"Local disks only   ·   Read-only until you confirm a move to Trash",font(13.0),theme.text_dim);
         }
         let gear = Rect::from_center_size(Pos2::new(x0 + w - 18.0, y + 26.0), Vec2::splat(36.0));
         if widgets::icon_button(ui, gear, Id::new("settings"), Icon::Gear, &theme, true).clicked() {
             self.open_modal(Modal::Settings);
         }
-        self.update_pill(ui, screen, gear.right());
         y += 92.0;
 
         // --- disks
@@ -77,7 +75,7 @@ impl App {
             y += 40.0;
         }
 
-        // --- other sessions (folders, servers, cloud)
+// Scans in this window only.
         let others: Vec<usize> = (0..self.sessions.len()).filter(|i| !matches!(self.sessions[*i].target, Target::Volume(_))).collect();
         if !others.is_empty() {
             y += 8.0;
@@ -92,36 +90,9 @@ impl App {
 
         // --- add a place: just under the disks (or recent scans), no heading
         y += 8.0;
-        let gap = 14.0;
-        let cw = (w - gap * 2.0) / 3.0;
-        let rclone_state = self.rclone.lock().unwrap().clone();
-        let rclone_sub = match &rclone_state {
-            RcloneState::Looking => tr("Looking for rclone…").to_string(),
-            RcloneState::Missing => tr("S3, Drive, FTP… (needs rclone)").to_string(),
-            RcloneState::Ready(v) if v.is_empty() => tr("Add Google Drive, S3, Dropbox…").to_string(),
-            RcloneState::Ready(v) => if v.len() == 1 { tr("1 remote configured").to_string() } else { trf("{n} remotes configured", &[("n", &v.len())]) },
-        };
-        let cards = [
-            (Icon::Folder, tr("A folder"), tr("Pick any folder, or drop it here").to_string(), 0usize),
-            (Icon::Server, tr("Remote server"), tr("Any machine you can SSH into").to_string(), 1),
-            (Icon::Cloud, tr("Cloud storage"), rclone_sub, 2),
-        ];
-        for (k, (icon, title, sub, action)) in cards.into_iter().enumerate() {
-            let rect = Rect::from_min_size(Pos2::new(x0 + k as f32 * (cw + gap), y), Vec2::new(cw, 60.0));
-            if source_card(ui, rect, Id::new(("src", k)), icon, title, &sub, &theme).clicked() {
-                match action {
-                    0 => {
-                        if let Some(p) = rfd::FileDialog::new().set_title(tr("Choose a folder to scan")).pick_folder() {
-                            self.start_session(Target::Folder(p));
-                        }
-                    }
-                    1 => {
-                        let host = self.settings.ssh_history.first().cloned().unwrap_or_default();
-                        self.open_modal(Modal::Ssh { host, path: "/".into() });
-                    }
-                    _ => self.open_modal(Modal::Rclone { path: String::new(), confirm_remove: None }),
-                }
-            }
+        let rect=Rect::from_min_size(Pos2::new(x0,y),Vec2::new(w,60.0));
+        if source_card(ui,rect,Id::new("folder"),Icon::Folder,tr("A folder"),tr("Pick any folder, or drop it here"),&theme).clicked(){
+            if let Some(p)=rfd::FileDialog::new().set_title(tr("Choose a folder to scan")).pick_folder(){self.start_session(Target::Folder(p));}
         }
         y += 74.0;
 
@@ -141,7 +112,7 @@ impl App {
             let size: u64 = s.junk.found.as_ref()?.hits.iter().filter(|h| t.is_alive(h.node)).map(|h| t.get(h.node).size).sum();
             Some(trf("{size} can be freed on {place}", &[("size", &fmt_size(size)), ("place", &s.title)]))
         });
-        if tool_card(ui, rect, Id::new("tool-clean"), Icon::Broom, widgets::hue::CLEAN, tr("Free up space"), tr("Caches, logs and leftovers that apps make again, ready to delete"), clean, &theme) {
+        if tool_card(ui, rect, Id::new("tool-clean"), Icon::Broom, widgets::hue::CLEAN, tr("Free up space"), "Review caches, logs and leftover files", clean, &theme) {
             self.open_cleanup();
         }
         y += 76.0;
@@ -164,38 +135,6 @@ impl App {
             let p = ui.painter();
             p.rect_filled(track, cr(3.0), with_alpha(theme.stroke, 0.35));
             p.rect_filled(thumb, cr(3.0), lerp_color(with_alpha(theme.text_faint, 0.8), theme.text_dim, h));
-        }
-    }
-
-    /// The update button, as a ribbon hanging from the top edge of the
-    /// window: it slides down when it appears. `right` is its right edge.
-    pub fn update_pill(&mut self, ui: &mut Ui, screen: Rect, right: f32) {
-        let theme = self.theme.clone();
-        let state = self.updater.state();
-        let id = Id::new("update-pill");
-        let (label, style, icon) = match &state {
-            UpState::Available(r) => (trf("Update to {version}", &[("version", &r.version)]), BtnStyle::Primary, Icon::Download),
-            UpState::Downloading => {
-                let d = self.updater.downloaded.load(Ordering::Relaxed);
-                let tot = self.updater.total.load(Ordering::Relaxed).max(1);
-                (trf("Downloading {percent}%", &[("percent", &(d * 100 / tot))]), BtnStyle::Subtle, Icon::Download)
-            }
-            UpState::Ready(_) => (tr("Restart to update").to_string(), BtnStyle::Primary, Icon::Refresh),
-            _ => {
-                ui.ctx().animate_bool_with_time(id.with("in"), false, 0.0);
-                return;
-            }
-        };
-        let shown = super::sunburst::ease(ui.ctx().animate_bool_with_time(id.with("in"), true, 0.45));
-        let (w, h) = (ui.painter().layout_no_wrap(label.clone(), bold(13.0), Color32::WHITE).size().x + 50.0, 30.0);
-        let rect = Rect::from_min_size(Pos2::new(right - w, screen.top() - h * (1.0 - shown)), Vec2::new(w, h));
-        let corners = egui::CornerRadius { nw: 0, ne: 0, sw: 9, se: 9 };
-        if widgets::button_shaped(ui, rect, id, &label, Some(icon), style, &theme, true, corners).clicked() {
-            match state {
-                UpState::Available(r) => self.updater.install(r, ui.ctx().clone()),
-                UpState::Ready(_) => crate::update::restart(),
-                _ => {}
-            }
         }
     }
 
@@ -294,7 +233,6 @@ impl App {
                         self.start_session(Target::Volume(v.clone()));
                     }
                 } else if {
-                    self.mark(format!("scan:{}", v.mount), btn);
                     widgets::button(ui, btn, id.with("scan"), tr("Scan"), Some(Icon::Bolt), BtnStyle::Subtle, &theme).clicked() || resp.clicked()
                 } {
                     self.start_session(Target::Volume(v.clone()));
@@ -312,8 +250,6 @@ impl App {
         let s = &self.sessions[i];
         let (icon, kind) = match &s.target {
             Target::Folder(_) => (Icon::Folder, tr("folder")),
-            Target::Ssh { .. } => (Icon::Server, tr("server")),
-            Target::Rclone(_) => (Icon::Cloud, tr("cloud")),
             Target::Volume(_) => (Icon::Disk, tr("disk")),
         };
         let size = {

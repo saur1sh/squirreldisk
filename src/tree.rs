@@ -49,6 +49,7 @@ pub struct Node {
     pub next_sibling: u32,
     pub kind: Kind,
     pub flags: u8,
+    pub file_id:crate::storage::FileId,
 }
 
 impl Node {
@@ -92,7 +93,7 @@ impl Tree {
             first_child: NONE,
             next_sibling: NONE,
             kind: Kind::Dir,
-            flags: 0,
+            flags: 0,file_id:Default::default(),
         };
         Tree {
             nodes: vec![root],
@@ -143,7 +144,7 @@ impl Tree {
             first_child: NONE,
             next_sibling: next,
             kind,
-            flags: 0,
+            flags: 0,file_id:Default::default(),
         });
         self.get_mut(parent).first_child = id;
         self.version += 1;
@@ -327,7 +328,7 @@ impl Tree {
         let mut map: HashMap<u32, u32> = HashMap::new();
         let o_root = other.get(from);
         let new_root = self.add_child(parent, name, o_root.kind, o_root.size, o_root.files);
-        self.get_mut(new_root).flags = o_root.flags;
+        self.get_mut(new_root).flags = o_root.flags;self.get_mut(new_root).file_id=o_root.file_id;
         map.insert(from, new_root);
         let mut stack = vec![from];
         while let Some(o) = stack.pop() {
@@ -335,7 +336,7 @@ impl Tree {
             for c in other.children(o) {
                 let cn = other.get(c);
                 let id = self.add_child(dst, &cn.name, cn.kind, cn.size, cn.files);
-                self.get_mut(id).flags = cn.flags;
+                self.get_mut(id).flags = cn.flags;self.get_mut(id).file_id=cn.file_id;
                 map.insert(c, id);
                 stack.push(c);
             }

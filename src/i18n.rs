@@ -131,11 +131,7 @@ pub fn system_language() -> &'static str {
     #[cfg(target_os = "macos")]
     if raw.is_none() {
         // Apps launched from Finder have no LANG: ask for the preferred languages.
-        raw = std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleLanguages"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).split('"').nth(1).map(|s| s.to_string()));
+        raw = objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|l|l.to_string());
     }
     #[cfg(windows)]
     if raw.is_none() {

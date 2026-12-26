@@ -53,7 +53,6 @@ fn run_gui(folder: Option<std::path::PathBuf>) {
 }
 
 /// Window icon, rendered from the same code as every other icon.
-#[cfg(feature = "gui")]
 fn app_icon() -> eframe::egui::IconData {
     let pm = icon::render(256, icon::Frame::IDLE, false);
     eframe::egui::IconData { rgba: icon::rgba(&pm), width: 256, height: 256 }

@@ -1,13 +1,12 @@
 //! The chart screen: breadcrumb, sunburst, side list and the collector.
 
-use super::app::{App, CtxMenu, DeleteItem, Modal, Screen, Target};
+use super::app::{App, CtxMenu, Modal, Screen, Target};
 use super::fx::Drag;
 use super::shader;
 use super::sunburst::{self, Geometry, SegKind, SegStyle, View};
 use super::theme::{lerp_color, lighten, with_alpha, Theme};
 use super::widgets::{self, bold, cr, display, font, BtnStyle, Icon};
 use crate::i18n::{tr, tr_status, trf};
-use crate::safety::{Os, Rules};
 use crate::scan::local::expand_small;
 use crate::sound::Sfx;
 use crate::tree::{fmt_count, fmt_size, Kind, Tree, F_EXPANDABLE, HIDDEN_RESERVED, HIDDEN_REST, HIDDEN_VOLUME_SUFFIX, NONE};
@@ -118,7 +117,7 @@ impl App {
 
         let body = Rect::from_min_max(Pos2::new(screen.left(), bar.bottom() + 4.0), screen.max);
         let panel_w = (body.width() * 0.36).clamp(300.0, 440.0);
-        let panel_bottom = body.bottom() - 16.0;
+let panel_bottom=body.bottom()-16.0;
         let panel = Rect::from_min_max(Pos2::new(body.right() - panel_w - 16.0, body.top() + 6.0), Pos2::new(body.right() - 16.0, panel_bottom));
         let chart = Rect::from_min_max(Pos2::new(body.left() + 8.0, body.top()), Pos2::new(panel.left() - 8.0, body.bottom() - 76.0));
         let collector = Rect::from_min_size(Pos2::new(body.left() + 20.0, body.bottom() - 70.0), Vec2::new((chart.width() - 24.0).min(460.0), 54.0));
@@ -230,16 +229,11 @@ impl App {
 
         // right side
         let gear = Rect::from_center_size(Pos2::new(bar.right() - 24.0, cy), Vec2::splat(nav));
-        self.mark("settings", gear);
         if widgets::icon_button(ui, gear, Id::new("settings2"), Icon::Gear, &theme, true).clicked() {
             self.open_modal(Modal::Settings);
         }
         let scanning = self.sessions[si].live_progress().is_some();
         let rs = Rect::from_center_size(Pos2::new(gear.left() - 18.0, cy), Vec2::splat(nav));
-        // an update is downloaded and waiting: offer the restart here too
-        if matches!(self.updater.state(), crate::update::State::Ready(_)) {
-            self.update_pill(ui, bar, rs.left() - 10.0);
-        }
         if widgets::icon_button(ui, rs, Id::new("rescan"), if scanning { Icon::Close } else { Icon::Refresh }, &theme, true).clicked() {
             if let Some(p) = self.sessions[si].live_progress() {
                 p.cancel.store(true, Ordering::Relaxed);
@@ -255,7 +249,7 @@ impl App {
         let rings = self.settings.rings.clamp(3, 9);
         let radius = (chart.width().min(chart.height()) / 2.0 - 18.0).max(60.0);
         let geo = Geometry::new(chart.center(), radius, rings);
-        self.sessions[si].geo = Some(geo);
+
         let dragging_node = self.drag.as_ref().filter(|d| d.session == si).map(|d| d.node);
         let modal_open = self.modal.is_some() || self.ctx_menu.is_some();
 
@@ -333,7 +327,7 @@ impl App {
                 if matches!(a.kind, SegKind::Node(Kind::File)) {
                     let path = self.sessions[si].tree.read().unwrap().path(a.node);
                     if self.sessions[si].source().is_local() {
-                        super::app::os_open(&path, false);
+                        super::app::reveal(&path);
                     }
                 }
             }
@@ -352,7 +346,7 @@ impl App {
                 if let Some(a) = a {
                     if let SegKind::Node(k) = a.kind {
                         let is_root = self.sessions[si].tree.read().unwrap().root == a.node;
-                        if !matches!(k, Kind::Hidden | Kind::Mount) && !is_root {
+                        if !matches!(k, Kind::Hidden | Kind::Mount | Kind::SmallFiles) && !is_root {
                             self.begin_drag(si, a.node, a.color, o);
                         }
                     }
@@ -633,7 +627,7 @@ impl App {
     }
 
     /// Scans a folder again (⌘R, or "Rescan" in its context menu). The whole
-    /// place for its top folder or a remote source, just that folder otherwise.
+    /// place for its top folder or a demo, just that folder otherwise.
     pub fn rescan(&mut self, si: usize, node: u32) {
         let s = &self.sessions[si];
         if s.is_scanning() || s.is_rescanning() {
@@ -800,7 +794,7 @@ impl App {
                 widgets::draw_icon(p, Icon::Acorn, Rect::from_center_size(Pos2::new(rr.right() - 16.0 - sw - 14.0, rr.center().y - 1.0), Vec2::splat(12.0)), theme.warn);
             }
             p.text(Pos2::new(rr.right() - 12.0, rr.center().y - 1.0), Align2::RIGHT_CENTER, sz, bold(12.5), lerp_color(theme.text_dim, theme.text, h));
-            if resp.drag_started() && !matches!(r.kind, Kind::Hidden | Kind::Mount) {
+            if resp.drag_started() && !matches!(r.kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
                 let at = resp.interact_pointer_pos().unwrap_or(rr.center());
                 self.begin_drag(si, r.node, r.color, at);
             } else if resp.double_clicked() {
@@ -866,7 +860,7 @@ impl App {
                 (1, Kind::File) => {
                     let path = s.tree.read().unwrap().path(node);
                     if s.source().is_local() {
-                        super::app::os_open(&path, false);
+                        super::app::reveal(&path);
                     }
                 }
                 _ => {}
@@ -911,9 +905,7 @@ impl App {
             p.text(Pos2::new(tx, r.center().y + 11.0), Align2::LEFT_CENTER, if count == 1 { tr("collected · 1 item").to_string() } else { trf("collected · {count} items", &[("count", &count)]) }, font(11.5), theme.text_dim);
         }
         let btn = Rect::from_min_size(Pos2::new(r.right() - 112.0, r.center().y - 16.0), Vec2::new(100.0, 32.0));
-        let del = widgets::button_ex(ui, btn, id.with("del"), tr("Delete"), Some(Icon::Trash), BtnStyle::Danger, &theme, count > 0 && !deleting);
-        self.mark("delete", btn);
-        self.mark("bin", r);
+        let del = widgets::button_ex(ui, btn, id.with("del"), "Review…", Some(Icon::Trash), BtnStyle::Danger, &theme, count > 0 && !deleting && self.sessions[si].live_progress().is_none());
         if del.clicked() {
             self.open_delete_confirm(si);
         }
@@ -995,26 +987,11 @@ impl App {
     pub fn open_delete_nodes(&mut self, si: usize, nodes: Vec<u32>) {
         let s = &self.sessions[si];
         let t = s.tree.read().unwrap();
-        let rules = match &t.source {
-            crate::tree::Source::Local => Rules::current(),
-            _ => Rules::for_os(Os::Linux, None),
-        };
-        let is_rclone = matches!(t.source, crate::tree::Source::Rclone { .. });
-        let items: Vec<DeleteItem> = nodes
-            .iter()
-            .filter(|n| t.is_alive(**n))
-            .map(|n| {
-                let path = t.path(*n);
-                let verdict = if is_rclone { crate::safety::Verdict::Ok } else { rules.check(&path) };
-                DeleteItem { node: *n, name: node_label(&t, *n), size: t.get(*n).size, path, verdict }
-            })
-            .collect();
-        let local = t.source.is_local();
+        if !t.source.is_local() || s.is_scanning() || s.is_rescanning() || s.delete.is_some(){return}
+        let nodes=nodes.into_iter().filter(|&id|t.is_alive(id)&&id!=t.root&&matches!(t.get(id).kind,Kind::Dir|Kind::File)).map(|id|(id,t.path(id),t.get(id).kind==Kind::Dir,t.get(id).size,t.get(id).file_id)).collect();
         drop(t);
-        let backup_folder = self.settings.backup_folder.clone().unwrap_or_default();
-        let backup_remote = self.settings.backup_remote.clone().unwrap_or_default();
-        self.bin_open = false;
-        self.open_modal(Modal::ConfirmDelete { session: si, items, mode: if local { 0 } else { 1 }, backup_folder, backup_remote, ack: false, secure: false });
+        self.bin_open=false;
+        self.review(Some(si),crate::delete::Selection::Nodes(nodes));
     }
 
     pub fn context_menu_ui(&mut self, ctx: &egui::Context) {
@@ -1040,7 +1017,6 @@ impl App {
         // hidden space is in no file or folder: nothing to open, no path
         if kind != Kind::Hidden {
             if local && kind != Kind::SmallFiles {
-                items.push((tr("Open"), Icon::File, 1));
                 items.push((if cfg!(target_os = "macos") { tr("Reveal in Finder") } else { tr("Show in file manager") }, Icon::Folder, 2));
             }
             items.push((tr("Copy path"), Icon::File, 3));
@@ -1048,7 +1024,7 @@ impl App {
         if kind == Kind::Dir && !s.is_scanning() && !s.is_rescanning() {
             items.push((tr("Rescan"), Icon::Refresh, 5));
         }
-        if !matches!(kind, Kind::Hidden | Kind::Mount) {
+        if node!=0 && !matches!(kind, Kind::Hidden | Kind::Mount | Kind::SmallFiles) {
             items.push((tr("Collect for deletion"), Icon::Acorn, 4));
         }
         if items.is_empty() {
@@ -1099,8 +1075,7 @@ impl App {
                     self.sessions[si].navigate(View::node(node));
                     self.sfx(Sfx::Blip);
                 }
-                1 => super::app::os_open(&path, false),
-                2 => super::app::os_open(&path, true),
+                2 => super::app::reveal(&path),
                 3 => {
                     ctx.copy_text(path);
                     self.toasts.push(tr("Path copied").into(), theme.accent);
