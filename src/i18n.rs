@@ -203,26 +203,7 @@ pub fn tr_status(status: &str) -> String {
     }
     match status {
         "Scanning" => tr("Scanning"),
-        "Connecting" => tr("Connecting"),
-        "Installing agent" => tr("Installing agent"),
-        "Uploading agent" => tr("Uploading agent"),
-        "Listing" => tr("Listing"),
         "Done" => tr("Done"),
-        other => return other.to_string(),
-    }
-    .to_string()
-}
-
-/// Translates the deletion phases set by `delete.rs`.
-pub fn tr_phase(phase: &str) -> String {
-    match phase {
-        "Backing up" => tr("Backing up"),
-        "Uploading backup" => tr("Uploading backup"),
-        "Moving to Trash" => tr("Moving to Trash"),
-        "Deleting" => tr("Deleting"),
-        "Securely erasing" => tr("Securely erasing"),
-        "Deleting on server" => tr("Deleting on server"),
-        "Deleting from cloud" => tr("Deleting from cloud"),
         other => return other.to_string(),
     }
     .to_string()
@@ -251,6 +232,7 @@ pub fn tr_reason(reason: &str) -> String {
 
 /// Fontconfig packs the named variation instance into the high 16 bits of FC_INDEX;
 /// skrifa/egui need only the font face index within the collection.
+#[cfg(test)]
 fn fontconfig_collection_index(index: &str) -> u32 {
     index.trim().parse::<u32>().map(|i| i & 0xFFFF).unwrap_or(0)
 }
@@ -284,17 +266,7 @@ pub fn system_font(code: &str) -> Option<(Vec<u8>, u32)> {
             return Some((bytes, 0));
         }
     }
-    // Linux (and anything else): ask fontconfig.
-    let fc_lang = match code {
-        "zh" => "zh-cn",
-        other => other,
-    };
-    let out = std::process::Command::new("fc-match").args(["-f", "%{file}\n%{index}", &format!(":lang={fc_lang}")]).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines();
-    let file = lines.next()?.trim().to_string();
-    let index = lines.next().map(fontconfig_collection_index).unwrap_or(0);
-    std::fs::read(&file).ok().map(|b| (b, index))
+    None
 }
 
 #[cfg(test)]
@@ -310,7 +282,6 @@ mod tests {
                 include_str!("ui/cleanup.rs"),
                 include_str!("ui/view.rs"),
                 include_str!("ui/modals.rs"),
-                include_str!("ui/cloud.rs"),
                 include_str!("ui/fx.rs"),
                 include_str!("ui/app.rs"),
                 include_str!("i18n.rs"),

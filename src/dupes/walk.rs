@@ -49,7 +49,10 @@ impl Default for Counters {
 /// for each regular file of at least `min_size` bytes. Stays on the device
 /// of `root` and never follows links.
 pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, counters: &Counters, emit: &(dyn Fn(Found) + Sync)) {
-    let root_dev = platform::device_of(root);
+    if !crate::storage::folder(root){ counters.errors.fetch_add(1,Ordering::Relaxed);return; }
+    let Ok(boundary)=crate::storage::Boundary::current() else{return};
+    let devices=platform::allowed_devices(root);
+    let skipped=platform::skip_paths(root);
     let queue: Mutex<(VecDeque<PathBuf>, usize)> = Mutex::new((VecDeque::from([root.to_path_buf()]), 0));
     let cv = Condvar::new();
     let work = || loop {
@@ -72,7 +75,7 @@ pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, cou
             }
         };
         let mut subdirs = Vec::new();
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| list(&dir, root_dev, min_size, counters, emit, &mut subdirs))).unwrap_or(false);
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| !skipped.contains(&dir) && boundary.check(&dir).is_ok_and(|m|m.is_dir()) && list(&dir, &devices, &boundary, min_size, counters, emit, &mut subdirs))).unwrap_or(false);
         if !ok {
             counters.errors.fetch_add(1, Ordering::Relaxed);
         }
@@ -89,14 +92,14 @@ pub fn walk(root: &Path, min_size: u64, threads: usize, cancel: &AtomicBool, cou
     });
 }
 
-fn list(dir: &Path, root_dev: Option<u64>, min_size: u64, counters: &Counters, emit: &(dyn Fn(Found) + Sync), subdirs: &mut Vec<PathBuf>) -> bool {
+fn list(dir: &Path, devices:&[u64], boundary:&crate::storage::Boundary, min_size: u64, counters: &Counters, emit: &(dyn Fn(Found) + Sync), subdirs: &mut Vec<PathBuf>) -> bool {
     #[cfg(target_os = "macos")]
     if std::env::var_os("SQD_NO_BULK").is_none() {
         if let Ok(entries) = platform::list_bulk(dir) {
             use platform::RawKind;
             for e in entries {
                 match e.kind {
-                    RawKind::Dir if !skip_dir(&e.name) && root_dev.is_none_or(|d| d == e.dev) => subdirs.push(dir.join(&e.name)),
+                    RawKind::Dir if !skip_dir(&e.name) && devices.contains(&e.dev) => subdirs.push(dir.join(&e.name)),
                     RawKind::File if !e.dataless => {
                         counters.files.fetch_add(1, Ordering::Relaxed);
                         counters.bytes.fetch_add(e.len, Ordering::Relaxed);
@@ -113,13 +116,10 @@ fn list(dir: &Path, root_dev: Option<u64>, min_size: u64, counters: &Counters, e
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
     for e in rd.flatten() {
-        let Ok(md) = e.path().symlink_metadata() else { continue };
+        let Ok(md) = boundary.check(&e.path()) else { continue };
         let name = e.file_name();
         if md.is_dir() {
-            let same_dev = match (root_dev, id_of(&md)) {
-                (Some(r), Some((d, _, _))) => r == d,
-                _ => true,
-            };
+            let same_dev=id_of(&md).is_some_and(|(d,_,_)|devices.contains(&d));
             if same_dev && !skip_dir(&name.to_string_lossy()) {
                 subdirs.push(e.path());
             }

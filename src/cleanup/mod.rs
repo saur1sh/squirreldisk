@@ -438,8 +438,9 @@ struct St {
 }
 
 fn has_file(dir: &Path, name: &str, fold_case: bool) -> bool {
+    if !crate::storage::folder(dir){return false;}
     if !name.contains(['*', '?', '[']) {
-        return dir.join(name).is_file();
+        return crate::storage::checked(&dir.join(name)).is_ok_and(|m|m.is_file());
     }
     let pat = if fold_case { name.to_ascii_lowercase() } else { name.to_string() };
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| glob(pat.as_bytes(), e.file_name().to_string_lossy().as_bytes(), fold_case)))

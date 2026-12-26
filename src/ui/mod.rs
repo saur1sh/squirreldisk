@@ -1,8 +1,6 @@
 pub mod app;
-pub mod cloud;
 pub mod fx;
 pub mod home;
-pub mod integration;
 pub mod modals;
 pub mod placement;
 pub mod shader;
@@ -10,10 +8,8 @@ pub mod sunburst;
 pub mod theme;
 pub mod view;
 pub mod widgets;
-pub mod debug;
 pub mod dupes;
 pub mod cleanup;
 #[cfg(target_os = "macos")]
 pub mod macos;
-pub mod director;
 pub mod treemap;

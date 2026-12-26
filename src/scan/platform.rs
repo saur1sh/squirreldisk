@@ -135,6 +135,7 @@ pub fn skip_paths(root: &Path) -> Vec<std::path::PathBuf> {
 
 /// Size of the whole volume containing `path`: (total, available).
 pub fn volume_space(path: &Path) -> Option<(u64, u64)> {
+    if !crate::storage::folder(path){return None;}
     #[cfg(unix)]
     {
         use std::ffi::CString;
@@ -183,12 +184,9 @@ pub fn hidden_parts(root: &Path) -> Vec<(String, u64)> {
             (text(&m.f_fstypename) == "apfs" && !number.is_empty()).then_some(number)
         };
         let scanned = allowed_devices(root);
-        let mut mounts: *mut libc::statfs = std::ptr::null_mut();
-        let n = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
-        // SAFETY: getmntinfo returns `n` entries that stay valid for this thread's next call.
-        let mounts = if n > 0 && !mounts.is_null() { unsafe { std::slice::from_raw_parts(mounts, n as usize) } } else { &[] };
+        let Ok(mounts)=crate::storage::mounts() else{return parts};
         let own = mounts.iter().find(|m| unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) }.to_bytes() == root.as_os_str().as_encoded_bytes()).and_then(container);
-        for m in mounts {
+        for m in mounts.iter().filter(|m|crate::storage::disk(m)) {
             let at = unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) };
             let path = Path::new(std::str::from_utf8(at.to_bytes()).unwrap_or(""));
             if own.is_none() || container(m) != own || device_of(path).is_none_or(|d| scanned.contains(&d)) {
@@ -300,7 +298,7 @@ pub fn list_bulk(path: &Path) -> std::io::Result<Vec<RawEntry>> {
     const VLNK: u32 = 5;
 
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
-    let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW_ANY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }

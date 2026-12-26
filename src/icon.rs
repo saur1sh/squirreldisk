@@ -252,57 +252,6 @@ pub fn done_frame(t: f32) -> Frame {
     Frame { ring: Ring::Full, wobble: 0.0, hop: -((t * 9.0).sin().abs() * 3.0 * k) }
 }
 
-/// Writes every icon asset into `dir`: PNGs, a Windows `.ico` and, on macOS,
-/// an `.icns` built with `iconutil`.
-pub fn write_assets(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    for s in [16u32, 32, 48, 64, 128, 256, 512, 1024] {
-        std::fs::write(dir.join(format!("icon-{s}.png")), png(s, Frame::IDLE, false))?;
-    }
-    // .ico with embedded PNG images (supported since Windows Vista)
-    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
-    let images: Vec<Vec<u8>> = sizes.iter().map(|s| png(*s, Frame::IDLE, false)).collect();
-    let mut ico = Vec::new();
-    ico.extend_from_slice(&[0, 0, 1, 0]);
-    ico.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * sizes.len() as u32;
-    for (s, img) in sizes.iter().zip(&images) {
-        let b = if *s >= 256 { 0 } else { *s as u8 };
-        ico.extend_from_slice(&[b, b, 0, 0]);
-        ico.extend_from_slice(&1u16.to_le_bytes());
-        ico.extend_from_slice(&32u16.to_le_bytes());
-        ico.extend_from_slice(&(img.len() as u32).to_le_bytes());
-        ico.extend_from_slice(&offset.to_le_bytes());
-        offset += img.len() as u32;
-    }
-    for img in &images {
-        ico.extend_from_slice(img);
-    }
-    std::fs::write(dir.join("SquirrelDisk.ico"), ico)?;
-    // macOS iconset → icns
-    let set = dir.join("SquirrelDisk.iconset");
-    std::fs::create_dir_all(&set)?;
-    for s in [16u32, 32, 128, 256, 512] {
-        std::fs::write(set.join(format!("icon_{s}x{s}.png")), png(s, Frame::IDLE, true))?;
-        std::fs::write(set.join(format!("icon_{s}x{s}@2x.png")), png(s * 2, Frame::IDLE, true))?;
-    }
-    if cfg!(target_os = "macos") {
-        let ok = std::process::Command::new("iconutil")
-            .arg("-c")
-            .arg("icns")
-            .arg(&set)
-            .arg("-o")
-            .arg(dir.join("SquirrelDisk.icns"))
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            let _ = std::fs::remove_dir_all(&set);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -60,8 +60,6 @@ impl Node {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Local,
-    Ssh { host: String },
-    Rclone { remote: String },
     /// `MARKETING_DEMO`: fake data, nothing on disk.
     Demo,
 }
@@ -77,7 +75,6 @@ pub struct Tree {
     pub root: u32,
     /// Incremented on every mutation – used by the UI to invalidate caches.
     pub version: u64,
-    /// Full path of the root (local path, remote path, or `remote:path`).
     pub root_path: String,
     pub sep: char,
     pub source: Source,
@@ -444,7 +441,7 @@ mod tests {
 
     #[test]
     fn paths() {
-        let mut t = Tree::new("/r", "r", Source::Ssh { host: "h".into() });
+        let mut t = Tree::new("/r", "r", Source::Local);
         let a = t.add_child(0, "a", Kind::Dir, 0, 0);
         let b = t.add_child(a, "b", Kind::Dir, 0, 0);
         assert_eq!(t.path(b), "/r/a/b");

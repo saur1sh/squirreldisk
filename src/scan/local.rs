@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 pub const SMALL_FILES_NAME: &str = "\u{2026}";
 
 struct Ctx {
+    boundary: Option<crate::storage::Boundary>,
     allowed_devs: Vec<u64>,
     skip: Vec<PathBuf>,
     hardlinks: Mutex<HashSet<(u64, u64)>>,
@@ -45,6 +46,7 @@ impl Listing {
 
 fn list_dir(path: &Path, ctx: &Ctx, all_files: bool) -> Listing {
     let mut out = Listing::default();
+    if !ctx.boundary.as_ref().is_some_and(|b| b.check(path).is_ok_and(|m|m.is_dir())) { out.denied=true; ctx.progress.errors.fetch_add(1, Ordering::Relaxed); return out; }
     let mut files: Vec<(OsString, u64)> = Vec::new();
     let mut nfiles = 0u64;
     let mut bytes = 0u64;
@@ -82,6 +84,7 @@ fn gather_bulk(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStr
     use platform::RawKind;
     let Ok(entries) = platform::list_bulk(path) else { return false };
     for e in entries {
+        if e.dataless {ctx.progress.errors.fetch_add(1,Ordering::Relaxed); continue;}
         match e.kind {
             RawKind::Link | RawKind::Other => {}
             RawKind::MountPoint => out.mounts.push(e.name),
@@ -141,18 +144,20 @@ fn gather_std(path: &Path, ctx: &Ctx, out: &mut Listing, files: &mut Vec<(OsStri
             ctx.progress.errors.fetch_add(1, Ordering::Relaxed);
             continue;
         };
+        if !ctx.boundary.as_ref().is_some_and(|b|b.permits(&entry.path())) {continue;}
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
             // Never follow links/junctions: they would double count or loop.
             continue;
         }
-        let md = match entry.metadata() {
+        let md = match entry.path().symlink_metadata() {
             Ok(m) => m,
             Err(_) => {
                 ctx.progress.errors.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
         };
+        if md.is_symlink() || platform::is_dataless(&md) {ctx.progress.errors.fetch_add(1, Ordering::Relaxed);continue;}
         let epath = entry.path();
         let info = platform::info(&md, &epath);
         if ft.is_dir() {
@@ -283,7 +288,9 @@ pub fn thread_count() -> usize {
 
 /// Scans `root` into `tree` (whose root node must represent `root`). Blocks.
 pub fn run(tree: SharedTree, root: &Path, progress: Arc<Progress>, limits: ScanLimits, threads: usize) {
+    if !crate::storage::folder(root){progress.fail(crate::storage::SKIP);return;}
     let ctx = Ctx {
+        boundary: crate::storage::Boundary::current().ok(),
         allowed_devs: platform::allowed_devices(root),
         skip: platform::skip_paths(root),
         hardlinks: Mutex::new(HashSet::new()),
@@ -310,6 +317,7 @@ pub fn start(root: PathBuf, display_name: String) -> ScanHandle {
     std::thread::Builder::new()
         .name("scan".into())
         .spawn(move || {
+            if !crate::storage::folder(&root){p.fail(crate::storage::SKIP);return;}
             let volume_root = platform::is_volume_root(&root);
             let space = platform::volume_space(&root);
             let mut limits = ScanLimits::default();
@@ -339,7 +347,7 @@ pub fn start(root: PathBuf, display_name: String) -> ScanHandle {
     ScanHandle { tree, progress }
 }
 
-/// Synchronous scan into a fresh tree (used for incremental refreshes and the agent).
+/// Synchronous scan into a fresh tree (used for incremental refreshes).
 pub fn scan_blocking(root: &Path, limits: ScanLimits, progress: Arc<Progress>) -> Tree {
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string_lossy().into_owned());
     let tree = Arc::new(RwLock::new(Tree::new(&root.to_string_lossy(), &name, Source::Local)));
@@ -349,6 +357,7 @@ pub fn scan_blocking(root: &Path, limits: ScanLimits, progress: Arc<Progress>) -
 
 fn quiet_ctx(root: &Path) -> Ctx {
     Ctx {
+        boundary: crate::storage::Boundary::current().ok(),
         allowed_devs: platform::allowed_devices(root),
         skip: Vec::new(),
         hardlinks: Mutex::new(HashSet::new()),
@@ -368,6 +377,7 @@ pub fn expand_small(tree: &SharedTree, small: u32) -> bool {
         let dir = t.get(small).parent;
         (dir, t.path_buf(dir))
     };
+    if !crate::storage::folder(&path){return false;}
     let ctx = quiet_ctx(&path);
     let listing = list_dir(&path, &ctx, true);
     let mut t = tree.write().unwrap();
@@ -408,7 +418,7 @@ pub fn refresh_dir(tree: &SharedTree, dir: u32) {
         }
         t.path_buf(dir)
     };
-    if !path.exists() {
+    if !crate::storage::folder(&path) {
         tree.write().unwrap().remove(dir);
         return;
     }
@@ -475,7 +485,7 @@ fn swap_in_rescan(tree: &SharedTree, dir: u32, progress: &Arc<Progress>) {
         }
         t.path_buf(dir)
     };
-    if !path.exists() {
+    if !crate::storage::folder(&path) {
         tree.write().unwrap().remove(dir);
         return;
     }
